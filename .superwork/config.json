@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "packageManager": "swiftpm",
+  "packages": [
+    {"name": "BilibiliLive", "layers": ["shared"]},
+    {"name": "BuildTools", "layers": ["shared"]}
+  ],
+  "artifactPaths": {
+    "designs": ".superwork/prd",
+    "plans": ".superwork/plans",
+    "specs": ".superwork/spec"
+  },
+  "verification": ["fastlane build_simulator", "fastlane build_unsign_ipa"]
+}
