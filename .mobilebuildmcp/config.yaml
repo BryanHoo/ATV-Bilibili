@@ -1,0 +1,8 @@
+schemaVersion: 1
+sessionDefaults:
+  projectPath: ./BilibiliLive.xcodeproj
+  scheme: BilibiliLive
+  configuration: Debug
+  simulatorName: Apple TV
+  bundleId: com.etan.tv.BilibiliLive
+  simulatorPlatform: tvOS Simulator
