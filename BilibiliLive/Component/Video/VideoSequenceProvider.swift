@@ -52,6 +52,7 @@ final class VideoSequenceProvider {
     private(set) var currentIndex: Int
     private(set) var temporaryOverrides = [PlayInfo]()
     private let preloadThreshold: Int
+    private var sequenceKeys = Set<PlayContextKey>()
     var onNeedMore: (@MainActor () async -> Void)?
 
     init(seq: [PlayInfo], currentIndex: Int = 0, preloadThreshold: Int = 8) {
@@ -93,8 +94,11 @@ final class VideoSequenceProvider {
     }
 
     func append(_ seq: [PlayInfo]) {
-        var existing = Set(playSeq.map(\.sequenceKey))
-        let newItems = seq.filter { existing.insert($0.sequenceKey).inserted }
+        // 首次分页才索引已有条目。contextKey 与 sequenceKey 字段相同，后续只需插入新页的键。
+        if sequenceKeys.isEmpty {
+            sequenceKeys = Set(playSeq.map(\.contextKey))
+        }
+        let newItems = seq.filter { sequenceKeys.insert($0.contextKey).inserted }
         playSeq.append(contentsOf: newItems)
     }
 

@@ -13,6 +13,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private let dataSource: FeedFlowDataSource
 
     private var items = [FeedFlowItem]()
+    private var itemIndices = [String: Int]()
     private var focusedIndex = 0
     private var previewTask: Task<Void, Never>?
     private var playbackWarmupTask: Task<Void, Never>?
@@ -192,6 +193,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         dataSource.reset()
         suspendPreview(cancelWarmups: true)
         items = []
+        itemIndices = [:]
         focusedIndex = 0
         lastPlayedItemIdentity = nil
         configureSequenceProvider(with: [])
@@ -279,7 +281,9 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
     @MainActor
     private func applyFreshItems(_ refreshedItems: [FeedFlowItem]) {
-        items = refreshedItems
+        items = []
+        itemIndices = [:]
+        appendUniqueItems(refreshedItems)
         configureSequenceProvider(with: items)
         previewLoadingView.stopAnimating()
         emptyStateLabel.isHidden = true
@@ -296,16 +300,21 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     @MainActor
-    private func appendLoadedItems(_ appended: [FeedFlowItem]) {
-        guard !appended.isEmpty else { return }
-        var seen = Set(items.map(\.identityKey))
-        let deduped = appended.filter { seen.insert($0.identityKey).inserted }
-        guard !deduped.isEmpty else { return }
+    private func appendUniqueItems(_ appended: [FeedFlowItem]) {
+        // 列表只在末尾追加，去重和全屏返回时的焦点定位共用同一份索引。
+        for item in appended where itemIndices[item.identityKey] == nil {
+            itemIndices[item.identityKey] = items.count
+            items.append(item)
+        }
+    }
 
+    @MainActor
+    private func appendLoadedItems(_ appended: [FeedFlowItem]) {
         let start = items.count
-        items.append(contentsOf: deduped)
-        sequenceProvider.append(deduped.map(\.playInfo))
-        let indexPaths = (start..<(start + deduped.count)).map { IndexPath(item: $0, section: 0) }
+        appendUniqueItems(appended)
+        guard items.count > start else { return }
+        sequenceProvider.append(items[start...].map(\.playInfo))
+        let indexPaths = (start..<items.count).map { IndexPath(item: $0, section: 0) }
         guard listCollectionView.numberOfItems(inSection: 0) == start else {
             listCollectionView.reloadData()
             return
@@ -497,7 +506,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     private func prioritizedPlaybackWarmupInfos(for item: FeedFlowItem) -> [PlayInfo] {
-        guard let index = items.firstIndex(of: item) else { return [item.playInfo] }
+        guard let index = itemIndices[item.identityKey] else { return [item.playInfo] }
         var warmupInfos = [PlayInfo]()
         warmupInfos.append(items[index].playInfo)
         if items.indices.contains(index + 1) {
@@ -527,7 +536,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private func resolvedSelectionIndex() -> Int? {
         guard !items.isEmpty else { return nil }
         if let lastPlayedItemIdentity,
-           let matchedIndex = items.firstIndex(where: { $0.identityKey == lastPlayedItemIdentity })
+           let matchedIndex = itemIndices[lastPlayedItemIdentity]
         {
             return matchedIndex
         }
@@ -543,7 +552,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private func updateSelectionFromPlayInfo(_ playInfo: PlayInfo) {
         let identityKey = FeedFlowItem.identityKey(for: playInfo)
         lastPlayedItemIdentity = identityKey
-        guard let matchedIndex = items.firstIndex(where: { $0.identityKey == identityKey }) else { return }
+        guard let matchedIndex = itemIndices[identityKey] else { return }
         focusedIndex = matchedIndex
         sequenceProvider.setCurrentIndex(matchedIndex)
     }

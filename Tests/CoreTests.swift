@@ -36,6 +36,11 @@ enum CoreTests {
     static func testVideoSequence() async {
         let items = [PlayInfo(aid: 1), PlayInfo(aid: 2)]
         let provider = VideoSequenceProvider(seq: items)
+        let paged = VideoSequenceProvider(seq: [PlayInfo(aid: 1, cid: nil)])
+        let part = PlayInfo(aid: 1, cid: 2)
+        paged.append([PlayInfo(aid: 1, cid: 0, title: "重复"), part, part])
+        paged.append([part, items[1]])
+        precondition(paged.playSeq.map(\.aid) == [1, 1, 2] && paged.peekNext() == part)
         var requests = 0
         provider.onNeedMore = { requests += 1 }
         let second = await provider.moveNext()
