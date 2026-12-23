@@ -213,12 +213,12 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
     private func getVideoPlayList(info: PlaybackInfo, sidxResult: SidxDownloader.SidxResult?) async -> String {
         let inits = info.info.segment_base.initialization.components(separatedBy: "-")
-        guard let moovIdxStr = inits.last,
-              let moovIdx = Int(moovIdxStr),
-              let moovOffset = inits.first,
-              let offsetStr = info.info.segment_base.index_range.components(separatedBy: "-").last,
-              var offset = Int(offsetStr),
-              let sidxResult = sidxResult
+        let mediaURL = mediaTransportURL(for: info.info) ?? sidxResult?.url
+        guard let mediaURL, inits.count == 2, let moovOffset = Int(inits[0]), moovOffset >= 0,
+              let moovEnd = Int(inits[1]), moovEnd >= moovOffset, moovEnd < Int.max,
+              let indexRange = Self.indexRange(info.info),
+              let sidxResult, sidxResult.indexBytes.count == indexRange.length,
+              let body = sidxResult.sidx.mediaPlaylist(indexStart: Int(indexRange.start), url: mediaURL)
         else {
             currentSegmentHost = URLComponents(string: info.url)?.host
             return """
@@ -242,15 +242,11 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         // sidx 索引字节作为跨 CDN 等价性验证的信任锚点：它是播放前已从探测
         // 成功的 URL 取回的原始字节，后续各 CDN 的同区间样本必须与之逐字节一致。
         // 锚点设置与媒体请求并发进行，先到的下载请求可能回退为双边采样，不影响正确性。
-        if let anchorRange = Self.indexRange(info.info),
-           sidxResult.indexBytes.count == anchorRange.length,
-           let downloader = proxyRegistry.downloader(for: info.info)
-        {
-            await downloader.setTrustAnchor(range: anchorRange, bytes: sidxResult.indexBytes)
+        if let downloader = proxyRegistry.downloader(for: info.info) {
+            await downloader.setTrustAnchor(range: indexRange, bytes: sidxResult.indexBytes)
         }
         // 代理启用且媒体已成功注册时，用本地 HTTP URL 替换 CDN 地址；
         // 保留原 Range、分段持续时间和全部 HLS 标签。SIDX 失败回退分支保持直连。
-        let mediaURL = mediaTransportURL(for: info.info) ?? segmentURL
         var playList = """
         #EXTM3U
         #EXT-X-VERSION:7
@@ -258,21 +254,10 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         #EXT-X-MEDIA-SEQUENCE:1
         #EXT-X-INDEPENDENT-SEGMENTS
         #EXT-X-PLAYLIST-TYPE:VOD
-        #EXT-X-MAP:URI="\(mediaURL)",BYTERANGE="\(moovIdx + 1)@\(moovOffset)"
+        #EXT-X-MAP:URI="\(mediaURL)",BYTERANGE="\(moovEnd - moovOffset + 1)@\(moovOffset)"
 
         """
-        offset += 1
-        for segInfo in segment.segments {
-            let segStr = """
-            #EXTINF:\(Double(segInfo.duration) / Double(segment.timescale)),
-            #EXT-X-BYTERANGE:\(segInfo.size)@\(offset)
-            \(mediaURL)
-
-            """
-            playList.append(segStr)
-            offset += (segInfo.size)
-        }
-
+        playList.append(body)
         playList.append("\n#EXT-X-ENDLIST")
 
         return playList

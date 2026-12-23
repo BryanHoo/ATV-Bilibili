@@ -38,24 +38,9 @@ class BMaskProvider: MaskProvider {
     private func download() async throws {
         guard let url = info.mask_url?.addSchemeIfNeed() else { return }
         var lastTime: UInt32?
-        let data = try await AF.request(url).serializingData().value
-        let header = WebMaskInfoHeader.decode(data: data.prefix(16))
-        let segments = header.segments
-        var segmentsData = [SegmentData]()
-        var buffer = data
-        for _ in 0..<segments {
-            buffer = buffer.subdata(in: 16..<buffer.count)
-            let start = buffer[0..<4].withUnsafeBytes({ $0.load(as: UInt32.self) })
-            let end = buffer[8..<12].withUnsafeBytes({ $0.load(as: UInt32.self) })
-            if start == 0 && end == 0 {
-                let time = buffer[4..<8].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
-                let offset = buffer[12..<16].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
-                segmentsData.append(SegmentData(time: time, offset: offset))
-            }
-        }
-        buffer = buffer.subdata(in: 16..<buffer.count)
-        let num = segmentsData.count
-        var length: UInt32 = 0
+        let data = try await AF.request(url).validate(statusCode: 200..<300).serializingData().value
+        guard let ranges = MaskData.segmentRanges(in: data),
+              videoSize.width > 0, videoSize.height > 0 else { return }
 
         let size = await UIScreen.main.bounds.size
         let videoSize = CGSize.aspectFit(aspectRatio: videoSize, boundingSize: size)
@@ -71,36 +56,18 @@ class BMaskProvider: MaskProvider {
             paddingPaths.append(UIBezierPath(rect: CGRect(x: 0, y: size.height - y, width: size.width, height: y)))
         }
 
-        for i in 0..<num {
-            if Task.isCancelled { return }
-            let seg = segmentsData[i]
-            if i < num - 1 {
-                length = segmentsData[i + 1].offset - seg.offset
-            } else {
-                length = UInt32(data.count) - seg.offset
-            }
-
-            var buffer2 = buffer.subdata(in: 0..<Data.Index(length))
-            buffer = buffer.subdata(in: Int(length)..<buffer.count)
-            buffer2 = try! buffer2.gunzipped()
+        for range in ranges {
+            try Task.checkCancellation()
+            // 坏分段不影响其余蒙版和视频播放。只复制当前压缩段，逐帧消费切片。
+            guard var bytes = try? data.subdata(in: range).gunzipped() else { continue }
             var segmentFrames = [MaskFrame]()
             autoreleasepool {
-                while buffer2.count > 0 {
-                    let offset = buffer2[0..<4].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
-                    let time = buffer2[8..<12].withUnsafeBytes({ $0.load(as: UInt32.self) }).bigEndian
-
-                    defer {
-                        buffer2 = buffer2.subdata(in: 12 + Int(offset)..<buffer2.count)
-                    }
-                    if time == lastTime {
-                        continue
-                    }
+                while !Task.isCancelled, let (time, payload) = MaskData.readFrame(from: &bytes) {
+                    guard time != lastTime, let text = String(data: payload, encoding: .utf8),
+                          let base64 = text.components(separatedBy: ";base64,").last,
+                          let svg = Data(base64Encoded: base64.replacingOccurrences(of: "\n", with: "")),
+                          let decodedString = String(data: svg, encoding: .utf8) else { continue }
                     lastTime = time
-                    let b64Data = buffer2[12..<12 + Int(offset)]
-                    var b64String = String(data: b64Data, encoding: .utf8)!.replacingOccurrences(of: "\n", with: "")
-                    b64String = String(b64String.components(separatedBy: ";base64,").last ?? b64String)
-                    let newb64Data = Data(base64Encoded: b64String)!
-                    let decodedString = String(data: newb64Data, encoding: .utf8)!
 
                     let paths = SVGBezierPath.paths(fromSVGString: decodedString)
 
@@ -109,6 +76,7 @@ class BMaskProvider: MaskProvider {
                         mergedPath.append(path)
                     }
 
+                    guard mergedPath.bounds.width > 0, mergedPath.bounds.height > 0 else { continue }
                     let coordTransform = CGAffineTransform(translationX: x, y: y).scaledBy(x: videoSize.width / mergedPath.bounds.width, y: videoSize.height / mergedPath.bounds.height)
                     let finalTransform = coordTransform.scaledBy(x: 1, y: -1).translatedBy(x: 0, y: 0 - mergedPath.bounds.height - mergedPath.bounds.origin.y)
                     mergedPath.apply(finalTransform)
@@ -130,7 +98,7 @@ class BMaskProvider: MaskProvider {
         let time = time.seconds + 0.1
         guard time != lastTime else { return }
         lastTime = time
-        if time < 0 { return }
+        guard time.isFinite, time >= 0, time * 1000 <= Double(UInt32.max) else { return }
         let path = getLatestMaskFrame(byMiliSeconds: UInt32(time * Double(1000)))
         if path != nil {
             shapeLayer.path = path
@@ -198,30 +166,6 @@ extension BMaskProvider {
     struct MaskFrame {
         let time: UInt32
         let path: CGPath
-    }
-
-    struct SegmentData {
-        let time: UInt32
-        let offset: UInt32
-    }
-
-    struct WebMaskInfoHeader {
-        var tag: UInt8
-        var tag1: UInt8
-        var tag2: UInt8
-        var tag3: UInt8
-
-        var version: UInt32
-        var checkcode: UInt8
-        var segments: UInt32
-
-        static func decode(data: Data) -> WebMaskInfoHeader {
-            var header = (data as NSData).bytes.bindMemory(to: WebMaskInfoHeader.self, capacity: data.count).pointee
-            header.version = header.version.bigEndian
-            header.checkcode = header.checkcode.bigEndian
-            header.segments = header.segments.bigEndian
-            return header
-        }
     }
 }
 

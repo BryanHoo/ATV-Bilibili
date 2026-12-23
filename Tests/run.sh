@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
-  BilibiliLive/AccountStore.swift BilibiliLive/Extensions/Array+..swift BilibiliLive/Component/Player/SidxParseUtil.swift \
+  BilibiliLive/AccountStore.swift BilibiliLive/Extensions/Array+..swift BilibiliLive/Extensions/Data+Binary.swift BilibiliLive/Component/Player/SidxParseUtil.swift \
+  BilibiliLive/Module/Live/LiveWSHeader.swift BilibiliLive/Component/Video/MaskProvider/MaskData.swift \
   Tests/CoreTests.swift -o "$build/CoreTests"
 "$build/CoreTests"

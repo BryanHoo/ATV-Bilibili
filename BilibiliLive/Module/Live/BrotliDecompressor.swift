@@ -11,6 +11,7 @@ class BrotliDecompressor {
     private let bufferPool = DecompressionBufferPool()
 
     func decompressed(compressed: Data) -> Data? {
+        guard !compressed.isEmpty else { return nil }
         let decodedCapacity = bufferPool.bufferSize
         let decodedDestinationBuffer = bufferPool.getBuffer()
         defer {
@@ -26,7 +27,8 @@ class BrotliDecompressor {
                 nil,
                 COMPRESSION_BROTLI
             )
-            if decodedCharCount == 0 {
+            // 缓冲区写满时无法区分完整和截断输出，不能继续解析半包。
+            if decodedCharCount == 0 || decodedCharCount == decodedCapacity {
                 return nil
             }
 

@@ -26,7 +26,9 @@ enum CoreTests {
         precondition([3, 2, 4, 3, 5].uniqued(excluding: [1, 2]) == [3, 4, 5])
         precondition([1, 1].uniqued(excluding: [1]).isEmpty)
         testSIDX()
-        print("账号迁移、登出恢复、列表去重和 SIDX 解析测试通过")
+        testLivePackets()
+        testMaskData()
+        print("账号迁移、登出恢复、列表去重、SIDX、直播消息和蒙版解析测试通过")
     }
 
     static func testAccounts() throws {
@@ -104,7 +106,64 @@ enum CoreTests {
         precondition(index?.timescale == 1000 && index?.firstOffset == 16)
         precondition(index?.segments.count == 1 && index?.segments.first?.size == 4096)
         precondition(index?.segments.first?.duration == 1500 && index?.maxSegmentDuration() == 2)
+        precondition(index?.mediaPlaylist(indexStart: 1000, url: "clip") == "#EXTINF:1.5,\n#EXT-X-BYTERANGE:4096@1060\nclip\n")
+        precondition(index?.mediaPlaylist(indexStart: Int.max, url: "clip") == nil)
+        // 版本 1，前置 free 盒 + 64 位盒长，索引尾部之后还有额外字节。
+        let extended: [UInt32] = [8, 0x66726565, 1, 0x73696478, 0, 60, 0x01000000, 1, 1000,
+                                  1, 200, 0, 16, 1, 4096, 1500, 0x90000000, 0]
+        var large = Data()
+        for word in extended {
+            withUnsafeBytes(of: word.bigEndian) { large.append(contentsOf: $0) }
+        }
+        let v1 = SidxParseUtil.processIndexData(data: large)
+        precondition(v1?.earliestPresentationTime == 4_294_967_496)
+        precondition(v1?.mediaPlaylist(indexStart: 1000, url: "clip")?.contains("4096@1084") == true)
+        var invalid = data
+        invalid[31] = 2
+        precondition(SidxParseUtil.processIndexData(data: invalid) == nil)
+        invalid = data
+        invalid[16..<20] = Data(repeating: 0, count: 4)
+        precondition(SidxParseUtil.processIndexData(data: invalid) == nil, "无效时间基准必须拒绝")
         precondition(SidxParseUtil.processIndexData(data: data.dropLast()) == nil)
         precondition(SidxParseUtil.processIndexData(data: Data()) == nil)
+    }
+
+    static func testLivePackets() {
+        let payload = Data("弹幕".utf8)
+        let packet = LiveWSHeader.encode(operatorType: .normal, data: payload)
+        var bytes = packet + packet
+        for _ in 0..<2 {
+            let message = LiveWSHeader.readPacket(from: &bytes)
+            precondition(message?.operation == .normal && message?.version == 1 && message?.payload == payload)
+        }
+        precondition(bytes.isEmpty)
+        for length in 0..<packet.count {
+            var partial = packet.prefix(length)
+            precondition(LiveWSHeader.readPacket(from: &partial) == nil)
+        }
+        bytes = packet
+        bytes[5] = 15
+        precondition(LiveWSHeader.readPacket(from: &bytes) == nil)
+        bytes[5] = 255
+        precondition(LiveWSHeader.readPacket(from: &bytes) == nil)
+    }
+
+    static func testMaskData() {
+        var file = Data(repeating: 0, count: 52)
+        file[15] = 2
+        file[31] = 48
+        file[47] = 50
+        precondition(MaskData.segmentRanges(in: file) == [48..<50, 50..<52])
+        file[47] = 48
+        precondition(MaskData.segmentRanges(in: file) == nil)
+        precondition(MaskData.segmentRanges(in: file.prefix(16)) == nil)
+        var frame = Data(repeating: 0, count: 13)
+        frame[3] = 1
+        frame[11] = 99
+        frame[12] = 42
+        var truncated = frame.dropLast()
+        precondition(MaskData.readFrame(from: &truncated) == nil)
+        let parsed = MaskData.readFrame(from: &frame)
+        precondition(parsed?.time == 99 && parsed?.payload == Data([42]) && frame.isEmpty)
     }
 }

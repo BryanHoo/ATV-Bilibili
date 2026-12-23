@@ -13,6 +13,7 @@ enum SidxParseUtil {
         let firstOffset: Int
         let earliestPresentationTime: Int
         let segments: [SegmentInfo]
+        let boxEnd: Int
 
         struct SegmentInfo {
             let type: Int
@@ -29,98 +30,75 @@ enum SidxParseUtil {
             }
             return nil
         }
+
+        // 同一文件内的 first_offset 相对 SIDX 盒尾，不能假定盒尾就是整个索引区间的末尾。
+        func mediaPlaylist(indexStart: Int, url: String) -> String? {
+            guard indexStart >= 0, boxEnd <= Int.max - indexStart,
+                  firstOffset <= Int.max - indexStart - boxEnd else { return nil }
+            var offset = indexStart + boxEnd + firstOffset
+            var result = ""
+            for segment in segments {
+                guard segment.size <= Int.max - offset else { return nil }
+                result += "#EXTINF:\(Double(segment.duration) / Double(timescale)),\n"
+                result += "#EXT-X-BYTERANGE:\(segment.size)@\(offset)\n\(url)\n"
+                offset += segment.size
+            }
+            return result
+        }
     }
 
     static func processIndexData(data: Data) -> Sidx? {
-        var offset: UInt64 = 0
-        var typeString = ""
-        var sidx: Sidx?
-        while offset < data.count - 8 {
-            var size = UInt64(data.getUint32(offset: &offset))
-            let typeArr = data.getUint32(offset: &offset).toUInt8s
-            typeString = String(bytes: typeArr, encoding: .utf8)!
-            switch typeString {
-            case "sidx":
-                if size == 1 {
-                    size = data.getValue(type: UInt64.self, offset: &offset)
-                }
-                // size includes the 8-byte header (4 size + 4 type)
-                let boxDataSize = Int(size) - 8
-                let endIndex = Int(offset) + boxDataSize
+        var bytes = data
+        while !bytes.isEmpty {
+            let start = data.count - bytes.count
+            guard let size = bytes.readBigEndian(UInt32.self),
+                  let type = bytes.readBigEndian(UInt32.self) else { return nil }
+            let length: Int
+            if size == 1 {
+                guard let large = bytes.readBigEndian(UInt64.self), let value = Int(exactly: large) else { return nil }
+                length = value
+            } else {
+                length = size == 0 ? data.count - start : Int(size)
+            }
+            let headerSize = data.count - bytes.count - start
+            guard length >= headerSize, length <= data.count - start else { return nil }
+            let payloadSize = length - headerSize
+            if type == 0x73696478 { // sidx
+                return processSIDX(bytes.prefix(payloadSize), boxEnd: start + length)
+            }
+            bytes = bytes.dropFirst(payloadSize)
+        }
+        return nil
+    }
 
-                guard endIndex <= data.count else {
-                    return nil
-                }
-
-                sidx = processSIDX(data: Data(data[Int(offset)..<endIndex]))
-                offset += UInt64(boxDataSize)
-            default:
-                if size == 1 {
-                    size = data.getValue(type: UInt64.self, offset: &offset)
-                }
-                offset += (size - 8)
+    private static func processSIDX(_ payload: Data, boxEnd: Int) -> Sidx? {
+        var bytes = payload
+        guard let flags = bytes.readBigEndian(UInt32.self),
+              bytes.readBigEndian(UInt32.self) != nil,
+              let timescale = bytes.readBigEndian(UInt32.self), timescale > 0 else { return nil }
+        let version = flags >> 24
+        func readTime() -> Int? {
+            switch version {
+            case 0: return bytes.readBigEndian(UInt32.self).map(Int.init)
+            case 1: return bytes.readBigEndian(UInt64.self).flatMap { Int(exactly: $0) }
+            default: return nil
             }
         }
-        return sidx
-    }
-
-    private static func processSIDX(data: Data) -> Sidx {
-        var offset: UInt64 = 0
-        let version = data.getUint8(offset: &offset)
-        _ = data.getUint8(offset: &offset) // none
-        _ = data.getUint8(offset: &offset) // none
-        _ = data.getUint8(offset: &offset) // none
-        _ = data.getUint32(offset: &offset) // refID
-        let timescale = data.getUint32(offset: &offset)
-
-        // version 0: 32-bit, version 1: 64-bit
-        let earliest_presentation_time: UInt64
-        let first_offset: UInt64
-        if version == 0 {
-            earliest_presentation_time = UInt64(data.getUint32(offset: &offset))
-            first_offset = UInt64(data.getUint32(offset: &offset))
-        } else {
-            earliest_presentation_time = data.getValue(type: UInt64.self, offset: &offset).bigEndian
-            first_offset = data.getValue(type: UInt64.self, offset: &offset).bigEndian
+        guard let earliest = readTime(), let firstOffset = readTime(),
+              bytes.readBigEndian(UInt16.self) != nil,
+              let count = bytes.readBigEndian(UInt16.self), count > 0, Int(count) <= bytes.count / 12 else { return nil }
+        var segments = [Sidx.SegmentInfo]()
+        for _ in 0..<count {
+            // 嵌套索引不能直接当作媒体分片，交给已有的备用线路和直连降级处理。
+            guard let size = bytes.readBigEndian(UInt32.self), size > 0, size < 0x80000000,
+                  let duration = bytes.readBigEndian(UInt32.self), duration > 0,
+                  let sap = bytes.readBigEndian(UInt32.self) else { return nil }
+            segments.append(.init(type: 0, size: Int(size), duration: Int(duration),
+                                  sap: Int(sap >> 31), sap_type: Int((sap >> 28) & 7),
+                                  sap_delta: Int(sap & 0x0fffffff)))
         }
-
-        _ = data.getValue(type: UInt16.self, offset: &offset).bigEndian // reversed
-        let reference_count = data.getValue(type: UInt16.self, offset: &offset).bigEndian
-
-        var infos = [Sidx.SegmentInfo]()
-        for _ in 0..<reference_count {
-            var code = data.getUint32(offset: &offset)
-            let reference_type = (code >> 31) & 1
-            let referenced_size = (code & 0x7fffffff)
-            let duration = data.getUint32(offset: &offset)
-
-            code = data.getUint32(offset: &offset)
-            let starts_with_SAP = (code >> 31) & 1
-            let sap_type = (code >> 29) & 7
-            let sap_delta_time = (code & 0x0fffffff)
-            let info = Sidx.SegmentInfo(type: Int(reference_type), size: Int(referenced_size), duration: Int(duration), sap: Int(starts_with_SAP), sap_type: Int(sap_type), sap_delta: Int(sap_delta_time))
-            infos.append(info)
-        }
-
-        return Sidx(timescale: Int(timescale), firstOffset: Int(first_offset), earliestPresentationTime: Int(earliest_presentation_time), segments: infos)
-    }
-}
-
-extension Data {
-    func getUint32(offset: inout UInt64) -> UInt32 {
-        getValue(type: UInt32.self, offset: &offset).bigEndian
-    }
-
-    func getUint8(offset: inout UInt64) -> UInt8 {
-        getValue(type: UInt8.self, offset: &offset).bigEndian
-    }
-
-    func getValue<T>(type: T.Type, offset: inout UInt64) -> T {
-        let size = UInt64(MemoryLayout<T>.size)
-        defer {
-            offset += size
-        }
-        return Data(self[offset..<size + offset]).withUnsafeBytes({ $0.load(as: T.self) })
+        return Sidx(timescale: Int(timescale), firstOffset: firstOffset, earliestPresentationTime: earliest,
+                    segments: segments, boxEnd: boxEnd)
     }
 }
 

@@ -391,7 +391,7 @@ class VideoPlayerViewModel {
         if Settings.danmuMask {
             if let mask = data.playerInfo?.dm_mask,
                let video = data.videoPlayURLInfo.dash.video.first,
-               mask.fps > 0
+               mask.fps > 0, Int32(exactly: mask.fps) != nil
             {
                 let maskProvider = BMaskProvider(info: mask, videoSize: CGSize(width: video.width ?? 0, height: video.height ?? 0))
                 plugins.append(MaskViewPugin(maskView: danmu.danMuView, maskProvider: maskProvider))

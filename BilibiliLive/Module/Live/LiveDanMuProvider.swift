@@ -98,32 +98,21 @@ class LiveDanMuProvider: DanmuProviderProtocol {
 // MARK: Data parse
 
 extension LiveDanMuProvider {
-    private func parseData(data: Data) {
-        let header = LiveWSHeader.decode(data: data)
-        let contentData = data.subdata(in: Int(header.headerSize)..<Int(header.size))
-        let operatorType = OperatorType(rawValue: header.operatorType)
-        switch operatorType {
-        case nil:
-            assertionFailure()
-        case .authReply:
-            print("get authReply")
-        case .heaerBeatReply:
-            print("get heaerBeatReply")
-        case .normal:
-            if header.protocolType == 0 {
-                parseNormalData(data: contentData)
-            } else if let data = brotliDcompressor.decompressed(compressed: contentData) {
-                parseData(data: data)
-            } else {
-                parseNormalData(data: contentData)
+    private func parseData(data: Data, allowCompression: Bool = true) {
+        // 粘包按声明长度逐个消费。Brotli 解压结果只接受普通包，避免异常嵌套。
+        var bytes = data
+        while let packet = LiveWSHeader.readPacket(from: &bytes) {
+            guard packet.operation == .normal else { continue }
+            switch packet.version {
+            case 0, 1:
+                parseNormalData(data: packet.payload)
+            case 3 where allowCompression:
+                if let decoded = brotliDcompressor.decompressed(compressed: packet.payload) {
+                    parseData(data: decoded, allowCompression: false)
+                }
+            default:
+                continue
             }
-        default:
-            print("get", operatorType?.rawValue ?? 0)
-        }
-
-        let nextData = data.dropFirst(Int(header.size))
-        if nextData.count > header.headerSize {
-            parseData(data: Data(nextData))
         }
     }
 
@@ -205,44 +194,6 @@ extension LiveDanMuProvider {
             Logger.warn(event)
         }
     }
-}
-
-private struct LiveWSHeader {
-    var size: UInt32
-    var headerSize: UInt16 = .init(UInt16(16).bigEndian)
-    var protocolType: UInt16 = .init(UInt16(1).bigEndian)
-    var operatorType: UInt32
-    var sequence: UInt32 = .init(UInt32(1).bigEndian)
-
-    static func encode(operatorType: OperatorType, data: Data) -> Data {
-        let size = UInt32(data.count) + UInt32(MemoryLayout<LiveWSHeader>.size)
-        let header = LiveWSHeader(size: size.bigEndian, operatorType: operatorType.value)
-        var headerData = withUnsafePointer(to: header) { p in
-            return Data(bytes: p, count: MemoryLayout<LiveWSHeader>.size)
-        }
-        headerData.append(data)
-        return headerData
-    }
-
-    static func decode(data: Data) -> LiveWSHeader {
-        var header = (data as NSData).bytes.bindMemory(to: LiveWSHeader.self, capacity: data.count).pointee
-        header.headerSize = header.headerSize.bigEndian
-        header.protocolType = header.protocolType.bigEndian
-        header.operatorType = header.operatorType.bigEndian
-        header.sequence = header.sequence.bigEndian
-        header.size = header.size.bigEndian
-        return header
-    }
-}
-
-private enum OperatorType: UInt32 {
-    case heartBeat = 2
-    case heaerBeatReply = 3
-    case normal = 5
-    case auth = 7
-    case authReply = 8
-
-    var value: UInt32 { rawValue.bigEndian }
 }
 
 private struct AuthPackage: Encodable {
