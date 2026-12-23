@@ -359,75 +359,8 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         // reset() 会清 proxyAvailable；恢复本会话的模式（reset 后设置，避免被清掉）
         self.transportMode = transportMode
         hasSubtitle = subtitles.count > 0
-        var videos = info.dash.video
-        if Settings.preferAvc {
-            let videosMap = Dictionary(grouping: videos, by: { $0.id })
-            for (key, values) in videosMap {
-                if values.contains(where: { !$0.isHevc }) {
-                    videos.removeAll(where: { $0.id == key && $0.isHevc })
-                }
-            }
-        }
-
-        // 先过滤黑名单编码（避免后续强制模式选择了被黑名单的流）
-        videos = videos.filter { !videoCodecBlackList.contains($0.codecs) }
-
-        // 智能画质模式：
-        // 1. 如果用户手动选择了具体的流（streamIndex 不为 nil），只使用该流
-        // 2. 如果用户手动选择了画质（maxQuality 不为 nil），只保留该画质的流（强制模式）
-        // 3. 如果是默认模式，使用设置限制并保留多级画质作为后备（自适应模式）
-        if let streamIndex = streamIndex, streamIndex < info.dash.video.count {
-            // 用户选择了具体的流，直接使用该流
-            videos = [info.dash.video[streamIndex]]
-        } else if let maxQuality = maxQuality {
-            // 用户选择了画质，按编码优先级（默认 HEVC 优先）及码率选择最优流
-            // （手动切画质时一般会带 streamIndex，走上面精确选流；这里是无 streamIndex 的兜底）
-            let preferAvc = Settings.preferAvc
-            let matchingStreams = videos.filter { $0.id == maxQuality }.sorted { lhs, rhs in
-                StreamMenuFormatting.isPreferredVODStream(
-                    lhsId: lhs.id, lhsCodecs: lhs.codecs, lhsBandwidth: lhs.bandwidth,
-                    rhsId: rhs.id, rhsCodecs: rhs.codecs, rhsBandwidth: rhs.bandwidth,
-                    preferAvc: preferAvc
-                )
-            }
-            if let preferredStream = matchingStreams.first {
-                videos = [preferredStream]
-            } else {
-                videos = matchingStreams
-            }
-        } else {
-            // 默认模式：自适应模式
-            // 使用设置中的画质限制
-            let qualityLimit = Settings.mediaQuality.qn
-            videos = videos.filter { $0.id <= qualityLimit }
-
-            // 保留最高画质 + 中等画质（1080P）+ 低画质（720P 及以下）作为后备
-            // 这样 AVPlayer 可以根据网络状况自动降级
-            let highestQuality = videos.map { $0.id }.max() ?? qualityLimit
-
-            // 保留最高画质的所有编码
-            let highQualityVideos = videos.filter { $0.id == highestQuality }
-
-            // 保留中等画质作为后备（1080P 及以下，但不包括最高画质）
-            let fallbackVideos = videos.filter { $0.id < highestQuality && $0.id >= 80 }
-
-            // 保留低画质作为紧急后备（720P 及以下）
-            let emergencyVideos = videos.filter { $0.id < 80 && $0.id >= 64 }
-
-            // 合并：最高画质 + 中等画质 + 低画质
-            videos = highQualityVideos + fallbackVideos + emergencyVideos
-        }
-
-        // 按画质等级降序，同画质按编码优先级（默认 HEVC 优先，开启 Avc优先 时 AVC 优先）及码率降序排序
-        let preferAvc = Settings.preferAvc
-        videos.sort { lhs, rhs in
-            StreamMenuFormatting.isPreferredVODStream(
-                lhsId: lhs.id, lhsCodecs: lhs.codecs, lhsBandwidth: lhs.bandwidth,
-                rhsId: rhs.id, rhsCodecs: rhs.codecs, rhsBandwidth: rhs.bandwidth,
-                preferAvc: preferAvc
-            )
-        }
-
+        let videos = info.dash.playbackVideos(maxQuality: maxQuality, streamIndex: streamIndex)
+            .filter { !videoCodecBlackList.contains($0.codecs) }
         collectCDNCandidates(from: videos.first)
 
         // 添加所有 CDN 节点的 URL，让 AVPlayer 自动选择最快的
@@ -947,9 +880,36 @@ extension VideoPlayURLInfo.DashInfo.DashMediaInfo {
     var playableURLs: [String] {
         BVideoUrlUtils.sortUrls(base: base_url, backup: backup_url)
     }
+}
 
-    var isHevc: Bool {
-        return codecs.starts(with: "hev") || codecs.starts(with: "hvc") || codecs.starts(with: "dvh1")
+// 测速和播放列表共用同一组有序候选，避免探测的 CDN 与起播视频流不匹配。
+extension VideoPlayURLInfo.DashInfo {
+    func playbackVideos(maxQuality: Int?, streamIndex: Int?) -> [DashMediaInfo] {
+        if let streamIndex, video.indices.contains(streamIndex) {
+            return [video[streamIndex]]
+        }
+        let limit = Settings.mediaQuality.qn
+        let preferAvc = Settings.preferAvc
+        var candidates = video.filter { item in
+            if let maxQuality { return item.id == maxQuality }
+            return item.id <= limit
+        }
+        // 只有同档确实提供 AVC 时才限制编码，否则保留 HEVC 和 AV1 按优先级回退。
+        if preferAvc {
+            let avcIDs = Set(candidates.filter { $0.codecs.lowercased().hasPrefix("avc") }.map(\.id))
+            candidates.removeAll { avcIDs.contains($0.id) && !$0.codecs.lowercased().hasPrefix("avc") }
+        }
+        candidates.sort { lhs, rhs in
+            StreamMenuFormatting.isPreferredVODStream(
+                lhsId: lhs.id, lhsCodecs: lhs.codecs, lhsBandwidth: lhs.bandwidth,
+                rhsId: rhs.id, rhsCodecs: rhs.codecs, rhsBandwidth: rhs.bandwidth,
+                preferAvc: preferAvc
+            )
+        }
+        guard let best = candidates.first else { return [] }
+        if maxQuality != nil { return [best] }
+        // 自适应保留 720p 以上的备选，低清视频仍需保留最高可用档。
+        return candidates.filter { $0.id == best.id || $0.id >= 64 }
     }
 }
 

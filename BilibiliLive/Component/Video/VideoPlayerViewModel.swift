@@ -142,7 +142,11 @@ class VideoPlayerViewModel {
             return
         } catch let err {
             guard !Task.isCancelled, loadGeneration == generation else { return }
-            loadResult.send(.failure(err.localizedDescription))
+            if case RequestError.decodeFail = err {
+                loadResult.send(.failure("播放信息解析失败，请稍后重试。"))
+            } else {
+                loadResult.send(.failure(err.localizedDescription))
+            }
         }
     }
 
@@ -214,14 +218,8 @@ class VideoPlayerViewModel {
             } else {
                 playData = try await WebRequest.requestPlayUrl(aid: aid, cid: cid, options: playContextMode.requestOptions)
             }
-        } catch let err {
-            if case let .statusFail(code, message) = err as? RequestError {
-                throw "\(code) \(message)，可能需要大会员"
-            } else if info?.is_upower_exclusive == true {
-                throw "该视频为充电专属视频 \(err)"
-            } else {
-                throw err
-            }
+        } catch RequestError.decodeFail where info?.is_upower_exclusive == true {
+            throw "该视频为充电专属视频，请确认观看权限。"
         }
 
         // 取流并解码成功后再请求播放器信息，避免与取流请求并发。

@@ -434,17 +434,8 @@ enum StreamMenuFormatting {
         preferAvc: Bool = false
     ) -> Int? {
         guard !streams.isEmpty else { return nil }
-        var filtered = streams
-        if preferAvc {
-            let grouped = Dictionary(grouping: filtered, by: \.id)
-            for (qualityId, items) in grouped {
-                if items.contains(where: { !isHevcFamily($0.codecs) }) {
-                    filtered.removeAll { $0.id == qualityId && isHevcFamily($0.codecs) }
-                }
-            }
-        }
-        let withinLimit = filtered.filter { $0.id <= qualityLimit }
-        let pool = withinLimit.isEmpty ? filtered : withinLimit
+        let withinLimit = streams.filter { $0.id <= qualityLimit }
+        let pool = withinLimit.isEmpty ? streams : withinLimit
         return sortVODStreams(pool, preferAvc: preferAvc).first?.streamIndex
     }
 
@@ -471,11 +462,6 @@ enum StreamMenuFormatting {
             return false
         }
         return lhsNormalized == rhsNormalized
-    }
-
-    private static func isHevcFamily(_ codecs: String) -> Bool {
-        let lower = codecs.lowercased()
-        return lower.hasPrefix("hev") || lower.hasPrefix("hvc") || lower.hasPrefix("dvh1") || lower.hasPrefix("dvhe")
     }
 
     static func sortVODStreams(_ streams: [VODStreamCandidate], preferAvc: Bool = false) -> [VODStreamCandidate] {

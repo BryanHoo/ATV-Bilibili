@@ -26,10 +26,13 @@ enum CoreTests {
         precondition([3, 1, 3, 2].uniqued() == [3, 1, 2])
         precondition([3, 2, 4, 3, 5].uniqued(excluding: [1, 2]) == [3, 4, 5])
         precondition([1, 1].uniqued(excluding: [1]).isEmpty)
+        testStreamSelection()
+        testLiveLines()
+        testRequestErrors()
         testSIDX()
         testLivePackets()
         testMaskData()
-        print("账号迁移、登出恢复、列表去重、播放序列、SIDX、直播消息和蒙版解析测试通过")
+        print("账号迁移、登出恢复、列表去重、播放序列、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
     }
 
     @MainActor
@@ -131,6 +134,49 @@ enum CoreTests {
             preconditionFailure("损坏的旧数据未被识别")
         } catch is DecodingError {}
         precondition(defaults.data(forKey: key) == damaged && vault.data == nil)
+    }
+
+    static func testStreamSelection() {
+        func selected(_ codecs: [String], preferAvc: Bool) -> String? {
+            let streams = codecs.enumerated().map { index, codec in
+                VODStreamCandidate(id: 80, width: nil, height: nil, frameRate: nil, codecs: codec,
+                                   bandwidth: 1000, fallbackDescription: nil, streamIndex: index)
+            }
+            return StreamMenuFormatting.initialVODStreamIndex(streams: streams, qualityLimit: 116,
+                                                              preferAvc: preferAvc).map { codecs[$0] }
+        }
+        precondition(selected(["av01", "hev1"], preferAvc: true) == "hev1", "缺少 AVC 时应优先 HEVC")
+        precondition(selected(["av01", "hev1", "avc1"], preferAvc: true) == "avc1")
+        precondition(selected(["avc1", "hev1"], preferAvc: false) == "hev1")
+        precondition(selected(["av01"], preferAvc: true) == "av01")
+    }
+
+    static func testLiveLines() {
+        let candidates = ["a", "b", "c", "c"].map {
+            LivePlayUrlInfo(formate: "fmp4", url: $0, current_qn: 80, codec_name: "hevc")
+        }
+        var lines = LiveLineQueue(candidates)
+        lines.select("c")
+        precondition(lines.current?.url == "c")
+        lines.failCurrent()
+        precondition(lines.current?.url == "a")
+        lines.failCurrent()
+        precondition(lines.current?.url == "b")
+        lines.select("c")
+        lines.failCurrent()
+        precondition(lines.current?.url == "b", "手动重试不能恢复其他已失败的线路")
+        lines.failCurrent()
+        precondition(lines.current == nil && lines.candidates == candidates)
+    }
+
+    static func testRequestErrors() {
+        precondition(RequestError.verificationRequired.localizedDescription.contains("验证"))
+        precondition(RequestError.statusFail(code: -352, message: "").localizedDescription.contains("验证"))
+        precondition(RequestError.statusFail(code: -101, message: "").localizedDescription.contains("重新扫码"))
+        precondition(RequestError.statusFail(code: -10403, message: "").localizedDescription.contains("权限"))
+        precondition(RequestError.statusFail(code: -404, message: "视频不存在").localizedDescription.contains("视频不存在"))
+        precondition(RequestError.timeout.localizedDescription.contains("超时"))
+        precondition(!RequestError.decodeFail(message: "internal").localizedDescription.contains("internal"))
     }
 
     static func testSIDX() {

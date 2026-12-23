@@ -390,47 +390,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
 
     /// 与资源加载器选主视频流的逻辑对齐，取出该流各 CDN host 的代表 URL，供起播轻量测速。
     private func primaryCDNCandidates(from info: VideoPlayURLInfo, maxQuality: Int?, streamIndex: Int?) -> [String] {
-        var videos = info.dash.video
-        if Settings.preferAvc {
-            let videosMap = Dictionary(grouping: videos, by: { $0.id })
-            for (key, values) in videosMap {
-                if values.contains(where: { !$0.isHevc }) {
-                    videos.removeAll(where: { $0.id == key && $0.isHevc })
-                }
-            }
-        }
-        if let streamIndex, streamIndex < info.dash.video.count {
-            videos = [info.dash.video[streamIndex]]
-        } else if let maxQuality {
-            let preferAvc = Settings.preferAvc
-            let matching = videos.filter { $0.id == maxQuality }.sorted { lhs, rhs in
-                StreamMenuFormatting.isPreferredVODStream(
-                    lhsId: lhs.id, lhsCodecs: lhs.codecs, lhsBandwidth: lhs.bandwidth,
-                    rhsId: rhs.id, rhsCodecs: rhs.codecs, rhsBandwidth: rhs.bandwidth,
-                    preferAvc: preferAvc
-                )
-            }
-            if let best = matching.first {
-                videos = [best]
-            } else {
-                videos = matching
-            }
-        } else {
-            let qualityLimit = Settings.mediaQuality.qn
-            videos = videos.filter { $0.id <= qualityLimit }
-            if let highest = videos.map(\.id).max() {
-                videos = videos.filter { $0.id == highest }
-            }
-        }
-        let preferAvc = Settings.preferAvc
-        videos.sort { lhs, rhs in
-            StreamMenuFormatting.isPreferredVODStream(
-                lhsId: lhs.id, lhsCodecs: lhs.codecs, lhsBandwidth: lhs.bandwidth,
-                rhsId: rhs.id, rhsCodecs: rhs.codecs, rhsBandwidth: rhs.bandwidth,
-                preferAvc: preferAvc
-            )
-        }
-        guard let primary = videos.first else { return [] }
+        guard let primary = info.dash.playbackVideos(maxQuality: maxQuality, streamIndex: streamIndex).first else { return [] }
         var seenHosts = Set<String>()
         return primary.playableURLs.filter { url in
             guard let host = URLComponents(string: url)?.host else { return false }

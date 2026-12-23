@@ -26,6 +26,7 @@ class LivePlayerViewModel {
     }
 
     deinit {
+        retryTask?.cancel()
         danMuProvider?.stop()
     }
 
@@ -53,8 +54,11 @@ class LivePlayerViewModel {
                 try await initPlayer()
 
                 let danmu = await initDanmu()
-                let linePlugin = LineCandidatesPlugin(candidates: allPlayInfos) { [weak self] url in
-                    self?.playPlugin.play(urlString: url)
+                let linePlugin = LineCandidatesPlugin(candidates: lines.candidates) { [weak self] url in
+                    guard let self else { return }
+                    retryTask?.cancel()
+                    lines.select(url)
+                    playPlugin.play(urlString: url)
                 }
                 self.linePlugin = linePlugin
                 onPluginReady?(danmu + [linePlugin])
@@ -69,36 +73,35 @@ class LivePlayerViewModel {
                     onPluginReady?([infoPlugin])
                 }
             } catch let err {
-                onError?(String(describing: err))
-            }
-        }
-    }
-
-    func playerDidFailToPlay() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                playInfos = Array(playInfos.dropFirst())
-                if playInfos.isEmpty {
-                    retryCount += 1
-                    if retryCount > 3 {
-                        onError?("播放失败")
-                        return
-                    }
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    try await initPlayer()
-                    return
-                } else {
-                    try await playFirstInfo()
-                }
-            } catch let err {
                 onError?(err.localizedDescription)
             }
         }
     }
 
+    private func playerDidFailToPlay() {
+        guard lines.current != nil else { return }
+        lines.failCurrent()
+        if let next = lines.current {
+            playPlugin.play(urlString: next.url)
+            return
+        }
+        retryCount += 1
+        guard retryCount <= 3 else {
+            onError?("播放失败")
+            return
+        }
+        retryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                try await self?.initPlayer()
+            } catch {
+                if !Task.isCancelled { self?.onError?(error.localizedDescription) }
+            }
+        }
+    }
+
     func debugInfo() -> String {
-        return "\(allPlayInfos.first?.formate ?? "") \(allPlayInfos.first?.current_qn ?? 0) retry:\(retryCount)"
+        return "\(lines.current?.formate ?? "") \(lines.current?.current_qn ?? 0) retry:\(retryCount)"
     }
 
     func fetchDespInfo() async -> WebRequest.LiveRoomInfo? {
@@ -106,8 +109,8 @@ class LivePlayerViewModel {
     }
 
     // Private
-    private var allPlayInfos = [LivePlayUrlInfo]()
-    private var playInfos = [LivePlayUrlInfo]()
+    private var lines = LiveLineQueue([])
+    private var retryTask: Task<Void, Never>?
     private var roomID: Int
     private let room: LiveRoom
     private var danMuProvider: LiveDanMuProvider?
@@ -123,26 +126,14 @@ class LivePlayerViewModel {
         liveTime = info.live_time
     }
 
-    private func initPlayer() async throws {
+    @MainActor private func initPlayer() async throws {
         let playurl = try await WebRequest.requestLivePlayUrl(roomID: roomID)
-        allPlayInfos = playurl.buildSortedCandidates()
-        Logger.debug("all info arry:\(allPlayInfos)")
-        playInfos = allPlayInfos
-        await MainActor.run {
-            linePlugin?.updateCandidates(allPlayInfos)
-        }
-        try await playFirstInfo()
-    }
-
-    func playFirstInfo() async throws {
-        if let info = playInfos.first {
-            Logger.debug("play => \(playInfos)")
-            await MainActor.run {
-                playPlugin.play(urlString: info.url)
-            }
-        } else {
-            throw LiveError.noPlaybackUrl
-        }
+        // 等待刷新时用户可能已手动切线，旧请求不能覆盖新选择。
+        try Task.checkCancellation()
+        lines = LiveLineQueue(playurl.buildSortedCandidates())
+        linePlugin?.updateCandidates(lines.candidates)
+        guard let first = lines.current else { throw LiveError.noPlaybackUrl }
+        playPlugin.play(urlString: first.url)
     }
 
     @MainActor private func initDanmu() async -> [CommonPlayerPlugin] {

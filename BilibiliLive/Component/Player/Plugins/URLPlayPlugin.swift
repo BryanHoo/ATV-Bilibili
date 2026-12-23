@@ -46,12 +46,16 @@ extension URLPlayPlugin: CommonPlayerPlugin {
     }
 
     func playerDidFail(player: AVPlayer) {
-        onPlayFail?()
+        // 同一播放器可能连续上报暂停与失败。切线后到达的旧回调不能消耗新线路。
+        Task { @MainActor [weak self] in
+            guard let self, playerVC?.player === player else { return }
+            onPlayFail?()
+        }
     }
 
     func playerDidPause(player: AVPlayer) {
         if isLive {
-            onPlayFail?()
+            playerDidFail(player: player)
         }
     }
 }

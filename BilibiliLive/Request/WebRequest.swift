@@ -10,12 +10,6 @@ import Foundation
 import SwiftProtobuf
 import SwiftyJSON
 
-enum RequestError: Error {
-    case networkFail
-    case statusFail(code: Int, message: String)
-    case decodeFail(message: String)
-}
-
 enum ValidationError: Error {
     case argumentInvalid(message: String)
 }
@@ -123,7 +117,8 @@ enum WebRequest {
                 complete?(.success(data))
             case let .failure(err):
                 print(err)
-                complete?(.failure(.networkFail))
+                let timedOut = (err.underlyingError as? URLError)?.code == .timedOut
+                complete?(.failure(timedOut ? .timeout : .networkFail))
             }
         }
 
@@ -204,6 +199,11 @@ enum WebRequest {
         decodeJSON(method: method, url: url, parameters: parameters, headers: headers, dataObj: dataObj, noCookie: noCookie) { response in
             switch response {
             case let .success(data):
+                // 取流接口可能返回业务成功但只包含验证挑战，不能当成普通视频数据解码。
+                if T.self == VideoPlayURLInfo.self, !data["v_voucher"].stringValue.isEmpty {
+                    complete(.failure(.verificationRequired))
+                    return
+                }
                 do {
                     let data = try data.rawData()
                     let object = try (decoder ?? JSONDecoder()).decode(T.self, from: data)
