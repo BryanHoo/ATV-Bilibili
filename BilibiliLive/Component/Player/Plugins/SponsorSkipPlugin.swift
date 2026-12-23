@@ -12,33 +12,42 @@ class SponsorSkipPlugin: NSObject, CommonPlayerPlugin {
     private let bvid: String
     private let duration: Double
     private var observers = [Any]()
+    private var activeActionID: UIAction.Identifier?
     private weak var playerVC: AVPlayerViewController?
 
-    private var set = false
+    private weak var readyPlayer: AVPlayer?
+    private var loadTask: Task<Void, Never>?
 
     init(bvid: String, duration: Int) {
         self.bvid = bvid
         self.duration = Double(duration)
     }
 
-    func loadClips() async {
-        do {
-            clipInfos = try await SponsorBlockRequest.getSkipSegments(bvid: bvid)
-            clipInfos = clipInfos.filter {
-                abs(duration - $0.videoDuration) < 4
+    func playerDidLoad(playerVC: AVPlayerViewController) {
+        self.playerVC = playerVC
+        guard loadTask == nil else { return }
+        // 同一插件可能多次收到加载通知。请求和播放器就绪的先后顺序不固定，在主线程汇合。
+        loadTask = Task { @MainActor [weak self, bvid] in
+            do {
+                let clips = try await SponsorBlockRequest.getSkipSegments(bvid: bvid)
+                guard let self, !Task.isCancelled else { return }
+                clipInfos = clips.filter { abs(self.duration - $0.videoDuration) < 4 }
+                installObserversIfReady()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.loadTask = nil
+                Logger.warn("广告片段加载失败: \(error.localizedDescription)")
             }
-
-            Logger.debug("[SponsorBlockRequest] get segs: \(clipInfos.map { "\($0.start)-\($0.end)" }.joined(separator: ","))")
-            if !set, let player = await playerVC?.player {
-                set = true
-                sendClipToPlayer(player: player)
-            }
-        } catch {
-            print(error)
         }
     }
 
-    func sendClipToPlayer(player: AVPlayer) {
+    func playerWillStart(player: AVPlayer) {
+        readyPlayer = player
+        installObserversIfReady()
+    }
+
+    private func installObserversIfReady() {
+        guard let player = readyPlayer, observers.isEmpty else { return }
         for clip in clipInfos {
             let start: CMTime
             let end: CMTime
@@ -72,6 +81,7 @@ class SponsorSkipPlugin: NSObject, CommonPlayerPlugin {
                 } else {
                     action = UIAction(title: buttonText, identifier: identifier) { _ in skipAction() }
                 }
+                activeActionID = identifier
                 playerVC?.contextualActions = [action]
             }
             observers.append(startObserver)
@@ -79,35 +89,34 @@ class SponsorSkipPlugin: NSObject, CommonPlayerPlugin {
             let endObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: end)], queue: .main) {
                 [weak self] in
                 guard let self = self else { return }
-                if let action = playerVC?.contextualActions.first,
-                   action.identifier.rawValue == clip.UUID, autoSkip
-                {
+                guard playerVC?.contextualActions.first?.identifier.rawValue == clip.UUID else { return }
+                if autoSkip {
                     skipAction()
+                } else {
+                    playerVC?.contextualActions = []
                 }
-                playerVC?.contextualActions = []
             }
             observers.append(endObserver)
         }
     }
 
-    func playerDidLoad(playerVC: AVPlayerViewController) {
-        self.playerVC = playerVC
-        Task {
-            await loadClips()
-        }
-    }
-
-    func playerWillStart(player: AVPlayer) {
-        if !clipInfos.isEmpty {
-            set = true
-            sendClipToPlayer(player: player)
-        }
+    func playerWillCleanUp(playerVC: AVPlayerViewController) {
+        // 仅在卸载插件时取消。更换 CDN 时复用同一视频的片段数据。
+        loadTask?.cancel()
+        loadTask = nil
+        clipInfos = []
     }
 
     func playerDidCleanUp(player: AVPlayer) {
+        readyPlayer = nil
         for observer in observers {
             player.removeTimeObserver(observer)
         }
         observers.removeAll()
+        // 片头和广告共用按钮区域，卸载时只清理当前插件留下的按钮。
+        if let activeActionID, playerVC?.contextualActions.first?.identifier == activeActionID {
+            playerVC?.contextualActions = []
+        }
+        activeActionID = nil
     }
 }

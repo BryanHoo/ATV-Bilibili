@@ -26,6 +26,14 @@ class DebugPlugin: NSObject, CommonPlayerPlugin {
         self.player = player
     }
 
+    func playerWillCleanUp(playerVC: AVPlayerViewController) {
+        // 连播复用同一浮层容器，插件卸载时必须同时移除标签和定时器。
+        stopDebug()
+        debugView?.removeFromSuperview()
+        debugView = nil
+        player = nil
+    }
+
     func addMenuItems(current: inout [UIMenuElement]) -> [UIMenuElement] {
         let debugEnableImage = UIImage(systemName: "terminal.fill")
         let debugDisableImage = UIImage(systemName: "terminal")
