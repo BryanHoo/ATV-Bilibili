@@ -14,20 +14,26 @@ import UIKit
 
 class BMaskProvider: MaskProvider {
     let info: PlayerInfo.MaskInfo
-    let videoSize: CGSize
     private var maskFrames = [MaskFrame]()
     private let maskFramesLock = NSLock()
-    private lazy var shapeLayer = CAShapeLayer()
+    private lazy var shapeLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = UIColor.white.cgColor
+        layer.strokeColor = UIColor.white.cgColor
+        return layer
+    }()
 
-    private var lastTime: TimeInterval = 0
+    private var displayedTime: UInt32?
     private var downloadTask: Task<Void, Never>?
 
     init(info: PlayerInfo.MaskInfo, videoSize: CGSize) {
         self.info = info
-        self.videoSize = videoSize
         downloadTask = Task(priority: .utility) { [weak self] in
-            guard let self else { return }
-            try? await self.download()
+            // 下载和 SVG 解析期间不持有播放器的蒙版提供者，退出时 deinit 可以立即取消任务。
+            try? await Self.download(info: info, videoSize: videoSize) { frames in
+                self?.appendMaskFrames(frames)
+            }
+            if !Task.isCancelled { self?.sortMaskFrames() }
         }
     }
 
@@ -35,7 +41,7 @@ class BMaskProvider: MaskProvider {
         downloadTask?.cancel()
     }
 
-    private func download() async throws {
+    private static func download(info: PlayerInfo.MaskInfo, videoSize: CGSize, append: ([MaskFrame]) -> Void) async throws {
         guard let url = info.mask_url?.addSchemeIfNeed() else { return }
         var lastTime: UInt32?
         let data = try await AF.request(url).validate(statusCode: 200..<300).serializingData().value
@@ -86,32 +92,35 @@ class BMaskProvider: MaskProvider {
                     segmentFrames.append(MaskFrame(time: time, path: cgPath))
                 }
             }
-            appendMaskFrames(segmentFrames)
+            append(segmentFrames)
 
             SVGBezierPath.resetCache()
         }
-        // the frames are mostly already sorted, and this is just in case.
-        sortMaskFrames()
     }
 
-    func getMask(for time: CMTime, frame: CGRect, onGet: (CALayer) -> Void) {
+    func getMask(for time: CMTime, frame: CGRect, onGet: (CALayer?) -> Void) {
         let time = time.seconds + 0.1
-        guard time != lastTime else { return }
-        lastTime = time
         guard time.isFinite, time >= 0, time * 1000 <= Double(UInt32.max) else { return }
-        let path = getLatestMaskFrame(byMiliSeconds: UInt32(time * Double(1000)))
-        if path != nil {
-            shapeLayer.path = path
-            shapeLayer.fillColor = UIColor.white.cgColor
-            shapeLayer.backgroundColor = UIColor.white.cgColor
-            shapeLayer.strokeColor = UIColor.white.cgColor
-            shapeLayer.backgroundColor = UIColor.clear.cgColor
-            shapeLayer.frame = frame
-            onGet(shapeLayer)
+        guard let current = getLatestMaskFrame(byMiliSeconds: UInt32(time * 1000)) else {
+            // 跳转到尚未解码的分段时，不能让上一段的人物轮廓继续遮挡弹幕。
+            if displayedTime != nil {
+                reset()
+                onGet(nil)
+            }
+            return
         }
+        guard displayedTime != current.time || shapeLayer.frame != frame else { return }
+        displayedTime = current.time
+        shapeLayer.path = current.path
+        shapeLayer.frame = frame
+        onGet(shapeLayer)
     }
 
-    private func getLatestMaskFrame(byMiliSeconds time: UInt32) -> CGPath? {
+    func reset() {
+        displayedTime = nil
+    }
+
+    private func getLatestMaskFrame(byMiliSeconds time: UInt32) -> MaskFrame? {
         maskFramesLock.lock()
         defer { maskFramesLock.unlock() }
         guard !maskFrames.isEmpty else { return nil }
@@ -133,7 +142,7 @@ class BMaskProvider: MaskProvider {
         // This is because we are using the mask frames while they are still being generated,
         // and if the video starts playing from the middle, we need to wait for the processing to catch up
         if idx >= 0 && time - maskFrames[idx].time < 1000 {
-            return maskFrames[idx].path
+            return maskFrames[idx]
         } else {
             return nil
         }

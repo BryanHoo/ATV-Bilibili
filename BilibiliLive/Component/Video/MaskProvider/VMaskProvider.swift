@@ -29,22 +29,11 @@ class VMaskProvider: MaskProvider {
     lazy var layer = CALayer()
     lazy var maskLayer = CALayer()
 
-    func getMask(for time: CMTime, frame: CGRect, onGet: @escaping (CALayer) -> Void) {
-        guard !processing else {
-            Logger.debug("drop frame")
-            return
-        }
-        guard let videoOutput else {
-            return
-        }
-        processing = true
-        guard videoOutput.hasNewPixelBuffer(forItemTime: time),
+    func getMask(for time: CMTime, frame: CGRect, onGet: @escaping (CALayer?) -> Void) {
+        guard !processing, !frame.isEmpty, let videoOutput,
+              videoOutput.hasNewPixelBuffer(forItemTime: time),
               let pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
-        else {
-            Logger.debug("no video buff")
-            processing = false
-            return
-        }
+        else { return }
 
         if videoSize == nil {
             let width = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
@@ -76,19 +65,27 @@ class VMaskProvider: MaskProvider {
             }).forEach { layer.insertSublayer($0, at: 0) }
         }
 
+        guard let videoSize else { return }
+        processing = true
         let ciImage = CIImage(cvImageBuffer: pixelBuffer)
         queue.async {
-            guard let image = self.bodyDetect(buffer: ciImage, videoSize: self.videoSize!) else {
-                self.processing = false
-                return
-            }
+            let image = self.bodyDetect(buffer: ciImage, videoSize: videoSize)
             DispatchQueue.main.async {
+                // 成功和失败都在主线程释放忙碌状态。切换播放器后丢弃旧输出的在途结果。
+                self.processing = false
+                guard self.videoOutput === videoOutput, let image else { return }
                 self.maskLayer.contents = image
                 self.layer.frame = frame
                 onGet(self.layer)
-                self.processing = false
             }
         }
+    }
+
+    func reset() {
+        videoOutput = nil
+        videoSize = nil
+        layer = CALayer()
+        maskLayer = CALayer()
     }
 
     func needVideoOutput() -> Bool {

@@ -12,6 +12,7 @@ class MaskViewPugin: NSObject, CommonPlayerPlugin {
     weak var maskView: UIView?
     var maskProvider: MaskProvider
     private var observer: Any?
+    private weak var outputItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
 
     init(maskView: UIView, maskProvider: MaskProvider) {
@@ -40,6 +41,14 @@ class MaskViewPugin: NSObject, CommonPlayerPlugin {
             player.removeTimeObserver(observer)
         }
         observer = nil
+        // 前面的插件可能已清空 currentItem，必须从最初绑定的条目移除视频输出。
+        if let videoOutput {
+            outputItem?.remove(videoOutput)
+            self.videoOutput = nil
+            outputItem = nil
+        }
+        maskProvider.reset()
+        maskView?.layer.mask = nil
     }
 
     private func setUpOutput(player: AVPlayer) {
@@ -49,6 +58,7 @@ class MaskViewPugin: NSObject, CommonPlayerPlugin {
         ]
         let videoOutput = AVPlayerItemVideoOutput(pixelBufferAttributes: pixelBuffAttributes)
         videoItem.add(videoOutput)
+        outputItem = videoItem
         self.videoOutput = videoOutput
         maskProvider.setVideoOutout(ouput: videoOutput)
     }
