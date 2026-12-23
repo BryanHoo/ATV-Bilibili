@@ -10,14 +10,6 @@ import CryptoKit
 import Foundation
 import SwiftyJSON
 
-struct LoginToken: Codable, Equatable {
-    let mid: Int
-    let accessToken: String
-    let refreshToken: String
-    let expiresIn: Int
-    var expireDate: Date?
-}
-
 enum ApiRequest {
     static let appkey = "5ae412b53418aac5"
     static let appsec = "5b9cf6c9786efd204dcf0c1ce2d08436"
@@ -39,11 +31,11 @@ enum ApiRequest {
     }
 
     static func getToken() -> LoginToken? {
-        return AccountManager.shared.activeAccount?.token
+        return AccountManager.currentToken
     }
 
     static func isLogin() -> Bool {
-        return AccountManager.shared.isLoggedIn
+        return getToken() != nil
     }
 
     static func sign(for param: [String: Any]) -> [String: Any] {
@@ -68,7 +60,7 @@ enum ApiRequest {
         return newParam
     }
 
-    static func logout(complete: ((Bool) -> Void)? = nil) {
+    @MainActor static func logout(complete: ((Bool) -> Void)? = nil) {
         var hasAccount = false
         if let account = AccountManager.shared.activeAccount {
             hasAccount = AccountManager.shared.removeAccount(account)
@@ -84,8 +76,9 @@ enum ApiRequest {
                             complete: ((Result<JSON, RequestError>) -> Void)? = nil)
     {
         var parameters = parameters
+        let requestToken = auth ? getToken() : nil
         if auth {
-            parameters["access_key"] = getToken()?.accessToken
+            parameters["access_key"] = requestToken?.accessToken
         }
         parameters = sign(for: parameters)
         AF.request(url, method: method, parameters: parameters, encoding: encoding).responseData { response in
@@ -94,10 +87,12 @@ enum ApiRequest {
                 let json = JSON(data)
                 let errorCode = json["code"].intValue
                 if errorCode != 0 {
-                    if errorCode == -101 {
-                        AccountManager.shared.handleAuthenticationFailure()
-                        if !AccountManager.shared.isLoggedIn {
-                            AppDelegate.shared.showLogin()
+                    if errorCode == -101, let requestToken {
+                        DispatchQueue.main.async {
+                            // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
+                            guard getToken() == requestToken else { return }
+                            AccountManager.shared.handleAuthenticationFailure()
+                            if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
                         }
                     }
                     let message = json["message"].stringValue
@@ -233,17 +228,22 @@ enum ApiRequest {
     }
 
     static func refreshToken() {
+        guard let original = getToken() else { return }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        request(EndPoint.refresh, method: .post, parameters: ["refresh_token": getToken()?.refreshToken ?? ""], decoder: decoder) {
+        request(EndPoint.refresh, method: .post, parameters: ["refresh_token": original.refreshToken], decoder: decoder) {
             (result: Result<LoginResp, RequestError>) in
             switch result {
             case var .success(res):
                 res.tokenInfo.expireDate = Date().addingTimeInterval(TimeInterval(res.tokenInfo.expiresIn))
-                guard getToken()?.mid == res.tokenInfo.mid else { return }
-                let storage = CookieHandler.shared.cookieStorage
-                res.cookieInfo.toCookies().forEach { storage.setCookie($0) }
-                AccountManager.shared.updateActiveAccount(token: res.tokenInfo, cookies: storage.cookies)
+                let token = res.tokenInfo
+                let cookies = res.cookieInfo.toCookies()
+                DispatchQueue.main.async {
+                    guard getToken() == original, original.mid == token.mid else { return }
+                    let storage = CookieHandler.shared.cookieStorage
+                    cookies.forEach { storage.setCookie($0) }
+                    AccountManager.shared.updateActiveAccount(token: token, cookies: storage.cookies)
+                }
             case let .failure(err):
                 print(err)
             }

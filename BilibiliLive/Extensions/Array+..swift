@@ -8,8 +8,8 @@
 import Foundation
 
 extension Sequence where Element: Hashable {
-    func uniqued() -> [Element] {
-        var set = Set<Element>()
+    func uniqued(excluding existing: [Element] = []) -> [Element] {
+        var set = Set(existing)
         return filter { set.insert($0).inserted }
     }
 }

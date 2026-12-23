@@ -172,7 +172,13 @@ class LoginViewController: UIViewController {
                 break
             case let .success(token, cookies):
                 self.stopValidationTimer()
-                AccountManager.shared.registerAccount(token: token, cookies: cookies) { [weak self] _ in
+                AccountManager.shared.registerAccount(token: token, cookies: cookies) { [weak self] saved in
+                    guard saved else {
+                        let alert = UIAlertController(title: "无法保存账号", message: "钥匙串写入失败，请重新扫码。", preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "重试", style: .default) { _ in self?.initValidation() })
+                        self?.present(alert, animated: true)
+                        return
+                    }
                     WebRequest.requestIndex {
                         self?.didValidationSuccess()
                     }

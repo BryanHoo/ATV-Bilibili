@@ -1,33 +1,27 @@
 import Foundation
 import SwiftyJSON
+import Synchronization
 
+@MainActor
 final class AccountManager {
-    struct Profile: Codable, Equatable {
-        let mid: Int
-        var username: String
-        var avatar: String
-    }
+    typealias Account = AccountStore.Account
+    typealias Profile = AccountStore.Profile
 
-    struct Account: Codable, Equatable {
-        var token: LoginToken
-        var profile: Profile
-        var cookies: [StoredCookie]
-        var lastActiveAt: Date
-    }
+    // 请求签名也在后台执行，仅向它暴露当前令牌的同步快照。
+    private nonisolated static let token = Mutex<LoginToken?>(nil)
+    nonisolated static var currentToken: LoginToken? { token.withLock { $0 } }
 
     static let shared = AccountManager()
     static let didUpdateNotification = Notification.Name("AccountManagerDidUpdate")
 
-    private let accountsKey = "app.multiple.accounts"
+    private let store = AccountStore()
     private let activeKey = "app.multiple.accounts.active"
     private let storage = UserDefaults.standard
 
     private var storedAccounts: [Account] = []
     private var activeMID: Int?
 
-    private init() {
-        loadFromStorage()
-    }
+    private init() {}
 
     // MARK: - Public
 
@@ -42,15 +36,16 @@ final class AccountManager {
 
     var isLoggedIn: Bool { activeAccount != nil }
 
-    func bootstrap() {
-        if activeAccount == nil, let first = storedAccounts.sorted(by: { $0.lastActiveAt > $1.lastActiveAt }).first {
-            activeMID = first.profile.mid
-            persistActiveMID()
-        }
+    func bootstrap() async throws {
+        // 先在后台读取并迁移，读取异常交给启动页重试，不能用空数组覆盖旧数据。
+        storedAccounts = try await Task.detached { try AccountStore().load() }.value
+        activeMID = storage.object(forKey: activeKey) as? Int
+        if activeAccount == nil { activeMID = accounts.first?.profile.mid }
+        persistActiveMID()
         applyActiveAccountCookies()
     }
 
-    func registerAccount(token: LoginToken, cookies: [HTTPCookie], completion: @escaping (Account) -> Void) {
+    func registerAccount(token: LoginToken, cookies: [HTTPCookie], completion: @escaping (Bool) -> Void) {
         let storedCookies = cookies.map(StoredCookie.init)
         fetchProfile(using: token) { [weak self] result in
             DispatchQueue.main.async {
@@ -58,7 +53,7 @@ final class AccountManager {
                 let profile: Profile
                 switch result {
                 case let .success(json):
-                    profile = Profile(mid: json["mid"].intValue,
+                    profile = Profile(mid: token.mid,
                                       username: json["uname"].stringValue,
                                       avatar: json["face"].stringValue)
                 case .failure:
@@ -66,43 +61,35 @@ final class AccountManager {
                                       username: "UID \(token.mid)",
                                       avatar: "")
                 }
-                var newAccount = Account(token: token,
-                                         profile: profile,
-                                         cookies: storedCookies,
-                                         lastActiveAt: Date())
-                self.upsert(account: newAccount)
-                self.setActiveAccount(mid: newAccount.profile.mid, applyingCookies: false, notify: false)
-                self.updateAccount(mid: newAccount.profile.mid) { account in
-                    account.cookies = storedCookies
-                    account.lastActiveAt = Date()
-                    newAccount = account
+                let account = Account(token: token, profile: profile, cookies: storedCookies, lastActiveAt: Date())
+                let previous = self.storedAccounts
+                self.upsert(account: account)
+                do {
+                    try self.store.save(self.storedAccounts)
+                } catch {
+                    self.storedAccounts = previous
+                    CookieHandler.shared.removeCookie()
+                    self.applyActiveAccountCookies()
+                    completion(false)
+                    return
                 }
+                self.activeMID = profile.mid
+                self.persistActiveMID()
                 self.applyActiveAccountCookies()
-                self.persistAll()
                 self.notifyChange()
-                completion(newAccount)
+                completion(true)
             }
         }
     }
 
     func setActiveAccount(_ account: Account) {
-        setActiveAccount(mid: account.profile.mid)
-    }
-
-    func setActiveAccount(mid: Int, applyingCookies: Bool = true, notify: Bool = true) {
+        let mid = account.profile.mid
         guard storedAccounts.contains(where: { $0.profile.mid == mid }) else { return }
         activeMID = mid
-        persistActiveMID()
-        updateAccount(mid: mid) { account in
-            account.lastActiveAt = Date()
-        }
-        if applyingCookies {
-            applyActiveAccountCookies()
-        }
+        updateAccount(mid: mid) { $0.lastActiveAt = Date() }
+        applyActiveAccountCookies()
         persistAll()
-        if notify {
-            notifyChange()
-        }
+        notifyChange()
     }
 
     func updateActiveAccount(token: LoginToken, cookies: [HTTPCookie]? = nil) {
@@ -129,9 +116,10 @@ final class AccountManager {
     }
 
     func refreshActiveAccountProfile() {
+        guard let mid = activeMID else { return }
         fetchProfile { [weak self] result in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.activeMID == mid else { return }
                 switch result {
                 case let .success(json):
                     self.updateActiveProfile(username: json["uname"].stringValue,
@@ -154,27 +142,25 @@ final class AccountManager {
 
     @discardableResult
     func removeAccount(_ account: Account) -> Bool {
-        storedAccounts.removeAll(where: { $0.profile.mid == account.profile.mid })
-        persistAccounts()
-        let removedActive = activeMID == account.profile.mid
-        if removedActive {
-            activeMID = nil
+        storedAccounts.removeAll { $0.profile.mid == account.profile.mid }
+        persistRemoval([account.profile.mid])
+        if activeMID == account.profile.mid {
+            activeMID = accounts.first?.profile.mid
             persistActiveMID()
-            if let next = storedAccounts.sorted(by: { $0.lastActiveAt > $1.lastActiveAt }).first {
-                setActiveAccount(mid: next.profile.mid)
-            } else {
+            if activeMID == nil {
                 CookieHandler.shared.removeCookie()
-                notifyChange()
+            } else {
+                applyActiveAccountCookies()
             }
-        } else {
-            notifyChange()
         }
+        notifyChange()
         return !storedAccounts.isEmpty
     }
 
     func removeAllAccounts() {
+        let mids = storedAccounts.map { $0.profile.mid }
         storedAccounts.removeAll()
-        persistAccounts()
+        persistRemoval(mids)
         activeMID = nil
         persistActiveMID()
         CookieHandler.shared.removeCookie()
@@ -197,35 +183,25 @@ final class AccountManager {
         CookieHandler.shared.replaceCookies(with: cookies)
     }
 
-    private func loadFromStorage() {
-        if let data = storage.data(forKey: accountsKey) {
-            do {
-                storedAccounts = try JSONDecoder().decode([Account].self, from: data)
-            } catch {
-                storedAccounts = []
-            }
-        }
-        if storage.object(forKey: activeKey) != nil {
-            let mid = storage.integer(forKey: activeKey)
-            activeMID = storedAccounts.contains(where: { $0.profile.mid == mid }) ? mid : nil
+    private func persistRemoval(_ mids: [Int]) {
+        do {
+            try store.remove(mids, keeping: storedAccounts)
+        } catch {
+            Logger.warn("钥匙串删除失败，已记录待清理账号")
         }
     }
 
     private func persistAll() {
-        persistAccounts()
+        do {
+            try store.save(storedAccounts)
+        } catch {
+            Logger.warn("钥匙串更新失败，本次账号变更仅在内存中生效")
+        }
         persistActiveMID()
     }
 
-    private func persistAccounts() {
-        let encoder = JSONEncoder()
-        if let data = try? encoder.encode(storedAccounts) {
-            storage.set(data, forKey: accountsKey)
-        } else {
-            storage.removeObject(forKey: accountsKey)
-        }
-    }
-
     private func persistActiveMID() {
+        Self.token.withLock { $0 = activeAccount?.token }
         if let activeMID {
             storage.set(activeMID, forKey: activeKey)
         } else {

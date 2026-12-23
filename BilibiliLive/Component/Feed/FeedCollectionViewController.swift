@@ -138,8 +138,7 @@ class FeedCollectionViewController: UIViewController {
     func appendData(displayData: [any DisplayData]) {
         isLoading = false
         // 同时去除跨页和页内重复项，保证快照中的标识唯一且顺序不变。
-        var seen = Set(_displayData)
-        let items = displayData.map { AnyDispplayData(data: $0) }.filter { seen.insert($0).inserted }
+        let items = displayData.map { AnyDispplayData(data: $0) }.uniqued(excluding: _displayData)
         if !items.isEmpty {
             _displayData.append(contentsOf: items)
         }

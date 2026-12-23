@@ -7,43 +7,6 @@
 
 import Foundation
 
-struct StoredCookie: Codable, Equatable {
-    let name: String
-    let value: String
-    let domain: String
-    let path: String
-    let expiresDate: Date?
-    let isSecure: Bool
-    let isHTTPOnly: Bool
-
-    init(cookie: HTTPCookie) {
-        name = cookie.name
-        value = cookie.value
-        domain = cookie.domain
-        path = cookie.path
-        expiresDate = cookie.expiresDate
-        isSecure = cookie.isSecure
-        isHTTPOnly = cookie.isHTTPOnly
-    }
-
-    func makeHTTPCookie() -> HTTPCookie? {
-        var properties: [HTTPCookiePropertyKey: Any] = [
-            .domain: domain,
-            .name: name,
-            .path: path,
-            .value: value,
-        ]
-        if let expiresDate {
-            properties[.expires] = expiresDate
-        }
-        if isSecure {
-            properties[.secure] = "TRUE"
-        }
-        properties[HTTPCookiePropertyKey("HttpOnly")] = isHTTPOnly ? "TRUE" : "FALSE"
-        return HTTPCookie(properties: properties)
-    }
-}
-
 class CookieHandler {
     static let shared: CookieHandler = .init()
 
@@ -65,7 +28,7 @@ class CookieHandler {
     }
 
     func backupCookies() {
-        AccountManager.shared.syncActiveAccountCookies()
+        DispatchQueue.main.async { AccountManager.shared.syncActiveAccountCookies() }
     }
 
     func removeCookie() {

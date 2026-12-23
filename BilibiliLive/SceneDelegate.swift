@@ -12,21 +12,37 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
         self.window = window
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        startSession()
+    }
 
-        if ApiRequest.isLogin() {
-            if let expireDate = ApiRequest.getToken()?.expireDate {
-                let now = Date()
-                if expireDate.timeIntervalSince(now) < 60 * 60 * 30 {
+    private func startSession() {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await AccountManager.shared.bootstrap()
+            } catch {
+                let alert = UIAlertController(title: "无法读取账号", message: "账号数据已保留，请稍后重试。", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in self?.startSession() })
+                window?.rootViewController?.present(alert, animated: true)
+                return
+            }
+            WebRequest.requestIndex()
+            if ApiRequest.isLogin() {
+                if let expireDate = ApiRequest.getToken()?.expireDate {
+                    let now = Date()
+                    if expireDate.timeIntervalSince(now) < 60 * 60 * 30 {
+                        ApiRequest.refreshToken()
+                    }
+                } else {
                     ApiRequest.refreshToken()
                 }
+                showTabBar()
             } else {
-                ApiRequest.refreshToken()
+                showLogin()
             }
-            window.rootViewController = BLTabBarViewController()
-        } else {
-            window.rootViewController = LoginViewController.create()
         }
-        window.makeKeyAndVisible()
     }
 
     func showLogin() {
