@@ -103,18 +103,17 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
             overlayView.isHidden = true
         }
         upLabel.text = [data.ownerName, data.date].compactMap({ $0 }).joined(separator: " · ")
-        if var pic = data.pic {
-            if pic.scheme == nil {
-                pic = URL(string: "http:\(pic.absoluteString)")!
-            }
-            imageView.kf.setImage(with: pic, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))), .cacheOriginalImage])
+        let cover = data.pic.flatMap { url in
+            url.scheme == nil ? URL(string: "https:\(url.absoluteString)") : url
         }
-        if let avatar = data.avatar(size: 240) {
-            avatarView.isHidden = false
-            avatarView.kf.setImage(with: avatar, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))), .processor(RoundCornerImageProcessor(radius: .widthFraction(0.5))), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
-        } else {
-            avatarView.isHidden = true
-        }
+        // 详情页使用相同尺寸的处理结果，列表不再额外缓存原图。
+        imageView.kf.setImage(with: cover, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202)))])
+        let avatar = data.avatar(size: 240)
+        avatarView.isHidden = avatar == nil
+        // 多个独立 processor 选项会互相覆盖，先降采样再裁圆。
+        let processor = DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))
+            .append(another: RoundCornerImageProcessor(radius: .widthFraction(0.5)))
+        avatarView.kf.setImage(with: avatar, options: [.processor(processor), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
         updateStyle()
     }
 
@@ -151,6 +150,9 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         onLongPress = nil
+        imageView.kf.cancelDownloadTask()
+        avatarView.kf.cancelDownloadTask()
+        imageView.image = nil
         avatarView.image = nil
         stopScroll()
     }

@@ -41,7 +41,7 @@ enum PlayerMediaFactory {
                              streamIndex: streamIndex,
                              preferredHost: preferredHost,
                              transportMode: transportMode)
-        asset.resourceLoader.setDelegate(delegate, queue: DispatchQueue(label: "loader.\(aid).\(UUID().uuidString)"))
+        asset.resourceLoader.setDelegate(delegate, queue: delegate.loaderQueue)
         try Task.checkCancellation()
         let playable = try await asset.load(.isPlayable)
         try Task.checkCancellation()

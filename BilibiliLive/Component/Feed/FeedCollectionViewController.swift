@@ -148,7 +148,7 @@ class FeedCollectionViewController: UIViewController {
             return
         }
 
-        if !items.isEmpty, _displayData.count < 12 {
+        if !items.isEmpty, _displayData.count < preloadCount {
             isLoading = true
             loadMore?()
         }
@@ -178,15 +178,15 @@ class FeedCollectionViewController: UIViewController {
         }
     }
 
-    private func makeGridLayoutSection() -> NSCollectionLayoutSection {
-        var style = Settings.displayStyle
-        if parent?.parent is PersonalViewController {
-            style = .sideBar
-        }
-        if let styleOverride {
-            style = styleOverride
-        }
+    private var gridStyle: FeedDisplayStyle {
+        styleOverride ?? (parent?.parent is PersonalViewController ? .sideBar : Settings.displayStyle)
+    }
 
+    // 与实际布局保持一致，滚动到最后三行时提前请求下一页。
+    private var preloadCount: Int { gridStyle.feedColCount * 3 }
+
+    private func makeGridLayoutSection() -> NSCollectionLayoutSection {
+        let style = gridStyle
         let heightDimension = NSCollectionLayoutDimension.estimated(style.heightEstimated)
         let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
             widthDimension: .fractionalWidth(style.fractionalWidth),
@@ -275,8 +275,9 @@ extension FeedCollectionViewController: UICollectionViewDelegate {
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        guard _displayData.count > 0 else { return }
-        guard indexPath.row == _displayData.count - 1, !isLoading, !finished else {
+        guard !isLoading, !finished, loadMore != nil, _displayData.indices.contains(indexPath.item),
+              _displayData.count - indexPath.item <= preloadCount
+        else {
             return
         }
         isLoading = true

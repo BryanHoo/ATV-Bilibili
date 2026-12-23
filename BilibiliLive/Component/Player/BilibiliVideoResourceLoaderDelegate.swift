@@ -27,6 +27,10 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         let duration: Int
     }
 
+    // 注册、取消和回写都在同一串行队列执行，网络与解析在队列外完成。
+    let loaderQueue = DispatchQueue(label: "bilibili.resourceLoader")
+    private var pendingLoads = [ObjectIdentifier: Task<Void, Never>]()
+
     private var audioPlaylist = ""
     private var videoPlaylist = ""
     private var backupVideoPlaylist = ""
@@ -77,6 +81,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     /// sidx 探测会把它排到候选队首，覆盖默认 URL 顺序
     private var preferredHost: String?
     deinit {
+        pendingLoads.values.forEach { $0.cancel() }
         cancelPendingIndexLoads()
         httpServer.stop()
     }
@@ -206,8 +211,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         Logger.info("cdn candidates for qn \(video.id) (\(video.bandwidth / 1000)kbps):\n\(detail)")
     }
 
-    private func getVideoPlayList(info: PlaybackInfo) async -> String {
-        let sidxResult = await segmentInfoCache.sidx(from: info.info, preferredHost: preferredHost)
+    private func getVideoPlayList(info: PlaybackInfo, sidxResult: SidxDownloader.SidxResult?) async -> String {
         let inits = info.info.segment_base.initialization.components(separatedBy: "-")
         guard let moovIdxStr = inits.last,
               let moovIdx = Int(moovIdxStr),
@@ -536,6 +540,29 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         }
     }
 
+    func resourceLoader(_: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        pendingLoads.removeValue(forKey: ObjectIdentifier(loadingRequest))?.cancel()
+    }
+
+    private func load(_ request: AVAssetResourceLoadingRequest, operation: @escaping () async throws -> () -> Void) {
+        let key = ObjectIdentifier(request)
+        pendingLoads[key] = Task { [weak self, loaderQueue] in
+            let finish: () -> Void
+            do {
+                try Task.checkCancellation()
+                finish = try await operation()
+            } catch {
+                finish = { request.finishLoading(with: error) }
+            }
+            let completion = DispatchWorkItem { [weak self] in
+                // 取消可能发生在异步操作结束后、回写前，已移除的请求不再通知 AVPlayer。
+                guard self?.pendingLoads.removeValue(forKey: key) != nil, !request.isCancelled else { return }
+                finish()
+            }
+            loaderQueue.async(execute: completion)
+        }
+    }
+
     func resourceLoader(_: AVAssetResourceLoader,
                         shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool
     {
@@ -570,8 +597,12 @@ private extension BilibiliVideoResourceLoaderDelegate {
         }
         if urlStr.hasPrefix(URLs.customDashPrefix), let index = Int(customUrl.lastPathComponent), videoInfo.indices.contains(index) {
             let info = videoInfo[index]
-            Task {
-                report(loadingRequest, content: await getVideoPlayList(info: info))
+            load(loadingRequest) { [weak self, segmentInfoCache, preferredHost] in
+                // 同一索引可能被预热和其他请求共享，只取消当前等待者的后续工作。
+                let index = await segmentInfoCache.sidx(from: info.info, preferredHost: preferredHost)
+                guard let self, !Task.isCancelled else { throw CancellationError() }
+                let playlist = await getVideoPlayList(info: info, sidxResult: index)
+                return { self.report(loadingRequest, content: playlist) }
             }
             return
         }
@@ -584,25 +615,25 @@ private extension BilibiliVideoResourceLoaderDelegate {
                 reportError(loadingRequest, withErrorCode: badRequestErrorCode)
                 return
             }
-            Task {
-                do {
-                    if subtitleLock.withLock({ subtitles[req] == nil }) {
-                        let content = try await WebRequest.requestSubtitle(url: source)
-                        let vtt = BVideoUrlUtils.convertToVTT(subtitle: content)
-                        subtitleLock.withLock { subtitles[req] = vtt }
-                    }
-                    let port = try self.httpServer.port()
-                    guard let redirectURL = URL(string: "http://127.0.0.1:\(port)/subtitle?u=" + url),
-                          let redirectResponse = HTTPURLResponse(url: redirectURL, statusCode: 302, httpVersion: nil, headerFields: nil)
-                    else {
-                        throw URLError(.badURL)
-                    }
+            let cached = subtitleLock.withLock { subtitles[req] != nil }
+            load(loadingRequest) { [weak self] in
+                let content = cached ? nil : try await WebRequest.requestSubtitle(url: source)
+                try Task.checkCancellation()
+                guard let self else { throw CancellationError() }
+                if let content {
+                    let vtt = BVideoUrlUtils.convertToVTT(subtitle: content)
+                    subtitleLock.withLock { self.subtitles[req] = vtt }
+                }
+                let port = try httpServer.port()
+                guard let redirectURL = URL(string: "http://127.0.0.1:\(port)/subtitle?u=" + url),
+                      let redirectResponse = HTTPURLResponse(url: redirectURL, statusCode: 302, httpVersion: nil, headerFields: nil)
+                else {
+                    throw URLError(.badURL)
+                }
+                return {
                     loadingRequest.redirect = URLRequest(url: redirectURL)
                     loadingRequest.response = redirectResponse
                     loadingRequest.finishLoading()
-                    return
-                } catch let err {
-                    loadingRequest.finishLoading(with: err)
                 }
             }
             return
