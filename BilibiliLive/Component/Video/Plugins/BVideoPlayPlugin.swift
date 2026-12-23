@@ -575,6 +575,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
             Logger.info("[cdn] 加速模式：跳过起播测速，由下载器动态调度")
         }
 
+        try Task.checkCancellation()
         return try await PlayerMediaFactory.prepare(aid: playData.aid,
                                                     urlInfo: urlInfo,
                                                     playerInfo: playerInfo,

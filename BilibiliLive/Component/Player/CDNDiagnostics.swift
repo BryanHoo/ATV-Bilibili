@@ -37,7 +37,8 @@ enum CDNDiagnostics {
     /// 菜单手动测速 / 运行时切换：较大样本，结果更稳
     private static let fullProbeBytes = 2 * 1024 * 1024
     /// 起播择优：小样本，控制在几百毫秒级，不拖慢起播
-    private static let quickProbeBytes = 256 * 1024
+    private static let quickProbeBytes = 128 * 1024
+    @MainActor private static var recentProbe: (host: String, uptime: TimeInterval)?
 
     private static let session: Session = {
         let config = URLSessionConfiguration.ephemeral
@@ -49,8 +50,9 @@ enum CDNDiagnostics {
 
     private static let quickSession: Session = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 3
-        config.timeoutIntervalForResource = 4
+        // 两个候选同时起跑，共用约 400ms 的起播预算，超时后由 SIDX 按原顺序尝试。
+        config.timeoutIntervalForRequest = 0.4
+        config.timeoutIntervalForResource = 0.4
         config.headers = HTTPHeaders(["User-Agent": Keys.userAgent])
         return Session(configuration: config)
     }()
@@ -61,19 +63,35 @@ enum CDNDiagnostics {
         await probeAll(urls: urls, bytes: fullProbeBytes, session: session)
     }
 
-    /// 起播用轻量测速，选出实测最快的 host；候选不足或全部失败时返回 nil。
+    // 只复用近期成功的主机名，签名 URL 和索引仍由本次播放独立获取。
+    @MainActor
     static func pickFastestHost(urls: [String]) async -> String? {
-        guard urls.count > 1 else {
-            return urls.first.flatMap { URLComponents(string: $0)?.host }
+        guard urls.count > 1, !Task.isCancelled else { return nil }
+        if let recentProbe, ProcessInfo.processInfo.systemUptime - recentProbe.uptime < 120,
+           urls.contains(where: { URLComponents(string: $0)?.host == recentProbe.host })
+        {
+            return recentProbe.host
         }
-        let results = await probeAll(urls: urls, bytes: quickProbeBytes, session: quickSession)
-        let ranked = results.sorted { ($0.mbps ?? -1) > ($1.mbps ?? -1) }
-        let summary = ranked.map { r in
-            let speed = r.mbps.map { String(format: "%.1fMbps", $0) } ?? "失败"
-            return "\(r.host)=\(speed)"
-        }.joined(separator: ", ")
-        Logger.info("[cdn] 起播轻量测速 (\(quickProbeBytes / 1024)KB): \(summary)")
-        return ranked.first(where: { $0.mbps != nil })?.host
+
+        // 起播比较完成同一段数据的总耗时，包含建连时间。手动测速仍按顺序测吞吐量。
+        let winner = await withTaskGroup(of: String?.self, returning: String?.self) { group in
+            for url in urls.prefix(2) {
+                group.addTask {
+                    let result = await probe(url: url, bytes: quickProbeBytes, session: quickSession)
+                    return result.error == nil ? URLComponents(string: url)?.host : nil
+                }
+            }
+            for await host in group {
+                if let host {
+                    group.cancelAll()
+                    return host
+                }
+            }
+            return nil
+        }
+        guard let winner, !Task.isCancelled else { return nil }
+        recentProbe = (winner, ProcessInfo.processInfo.systemUptime)
+        return winner
     }
 
     /// 测速并把结果写进日志，返回适合直接显示的文本。
@@ -88,6 +106,7 @@ enum CDNDiagnostics {
     private static func probeAll(urls: [String], bytes: Int, session: Session) async -> [ProbeResult] {
         var results = [ProbeResult]()
         for url in urls {
+            if Task.isCancelled { break }
             results.append(await probe(url: url, bytes: bytes, session: session))
         }
         return results
@@ -97,7 +116,10 @@ enum CDNDiagnostics {
         let response = await session.request(url, headers: [
             "Range": "bytes=0-\(bytes - 1)",
             "Referer": Keys.referer,
-        ]).serializingData().response
+        ]).onHTTPResponse(on: .global(qos: .userInitiated)) { response, finish in
+            // CDN 可能忽略 Range 返回整个视频，收到响应头即取消，避免缓存整文件或把错误页当成快节点。
+            finish(validProbeLength(response, bytes: bytes) == nil ? .cancel : .allow)
+        }.serializingData().response
 
         var setupTime: TimeInterval = 0
         var transferTime = response.metrics?.taskInterval.duration ?? 0
@@ -112,6 +134,9 @@ enum CDNDiagnostics {
 
         switch response.result {
         case let .success(data):
+            guard let http = response.response, validProbeLength(http, bytes: bytes) == data.count else {
+                return ProbeResult(url: url, bytes: 0, transferTime: transferTime, setupTime: setupTime, error: "测速响应长度不符")
+            }
             return ProbeResult(url: url, bytes: data.count,
                                transferTime: transferTime, setupTime: setupTime, error: nil)
         case let .failure(error):
@@ -119,6 +144,14 @@ enum CDNDiagnostics {
                                transferTime: transferTime, setupTime: setupTime,
                                error: error.localizedDescription)
         }
+    }
+
+    private static func validProbeLength(_ response: HTTPURLResponse, bytes: Int) -> Int? {
+        guard response.statusCode == 206,
+              let value = response.value(forHTTPHeaderField: "Content-Range"),
+              let parsed = MediaRangeParsing.parseContentRange(value), parsed.range.start == 0,
+              parsed.range.length == min(Int64(bytes), parsed.total ?? Int64(bytes)) else { return nil }
+        return Int(parsed.range.length)
     }
 
     private static func report(_ results: [ProbeResult], currentHost: String?, probeBytes: Int) -> String {
