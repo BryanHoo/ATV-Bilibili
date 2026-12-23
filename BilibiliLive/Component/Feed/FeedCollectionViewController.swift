@@ -137,16 +137,25 @@ class FeedCollectionViewController: UIViewController {
 
     func appendData(displayData: [any DisplayData]) {
         isLoading = false
-        _displayData.append(contentsOf: displayData.map { AnyDispplayData(data: $0) }.filter({ !_displayData.contains($0) }))
+        // 同时去除跨页和页内重复项，保证快照中的标识唯一且顺序不变。
+        var seen = Set(_displayData)
+        let items = displayData.map { AnyDispplayData(data: $0) }.filter { seen.insert($0).inserted }
+        if !items.isEmpty {
+            _displayData.append(contentsOf: items)
+        }
         if displayData.count < pageSize - 5 || displayData.count == 0 {
             finished = true
             return
         }
 
-        if _displayData.count < 12 {
+        if !items.isEmpty, _displayData.count < 12 {
             isLoading = true
             loadMore?()
         }
+    }
+
+    func endLoading() {
+        isLoading = false
     }
 
     override func viewDidLoad() {

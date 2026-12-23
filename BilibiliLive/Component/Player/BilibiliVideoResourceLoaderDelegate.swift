@@ -35,6 +35,8 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     private let badRequestErrorCode = 455
 
     private var playlists = [String]()
+    // 下载任务和本地 HTTP 服务跨队列访问缓存，锁内只读写字典。
+    private let subtitleLock = NSLock()
     private var subtitles = [String: String]()
     private var videoInfo = [PlaybackInfo]()
     // Keep SIDX selection scoped to this playback session. A shared cache can
@@ -561,33 +563,41 @@ private extension BilibiliVideoResourceLoaderDelegate {
             return
         }
 
-        if urlStr.hasPrefix(URLs.customPrefix), let index = Int(customUrl.lastPathComponent) {
+        if urlStr.hasPrefix(URLs.customPrefix), let index = Int(customUrl.lastPathComponent), playlists.indices.contains(index) {
             let playlist = playlists[index]
             report(loadingRequest, content: playlist)
             return
         }
-        if urlStr.hasPrefix(URLs.customDashPrefix), let index = Int(customUrl.lastPathComponent) {
+        if urlStr.hasPrefix(URLs.customDashPrefix), let index = Int(customUrl.lastPathComponent), videoInfo.indices.contains(index) {
             let info = videoInfo[index]
             Task {
                 report(loadingRequest, content: await getVideoPlayList(info: info))
             }
+            return
         }
         if urlStr.hasPrefix(URLs.customSubtitlePrefix) {
             let url = String(urlStr.dropFirst(URLs.customSubtitlePrefix.count))
-            let req = url.removingPercentEncoding ?? url
+            guard let req = url.removingPercentEncoding, let source = URL(string: req),
+                  let scheme = source.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  source.host?.isEmpty == false
+            else {
+                reportError(loadingRequest, withErrorCode: badRequestErrorCode)
+                return
+            }
             Task {
                 do {
-                    if subtitles[req] == nil {
-                        let content = try await WebRequest.requestSubtitle(url: URL(string: req)!)
+                    if subtitleLock.withLock({ subtitles[req] == nil }) {
+                        let content = try await WebRequest.requestSubtitle(url: source)
                         let vtt = BVideoUrlUtils.convertToVTT(subtitle: content)
-                        subtitles[req] = vtt
+                        subtitleLock.withLock { subtitles[req] = vtt }
                     }
                     let port = try self.httpServer.port()
-                    let url = "http://127.0.0.1:\(port)/subtitle?u=" + url
-                    let redirectRequest = URLRequest(url: URL(string: url)!)
-                    let redirectResponse = HTTPURLResponse(url: URL(string: url)!, statusCode: 302, httpVersion: nil, headerFields: nil)
-
-                    loadingRequest.redirect = redirectRequest
+                    guard let redirectURL = URL(string: "http://127.0.0.1:\(port)/subtitle?u=" + url),
+                          let redirectResponse = HTTPURLResponse(url: redirectURL, statusCode: 302, httpVersion: nil, headerFields: nil)
+                    else {
+                        throw URLError(.badURL)
+                    }
+                    loadingRequest.redirect = URLRequest(url: redirectURL)
                     loadingRequest.response = redirectResponse
                     loadingRequest.finishLoading()
                     return
@@ -597,16 +607,17 @@ private extension BilibiliVideoResourceLoaderDelegate {
             }
             return
         }
-        Logger.debug("handle loading \(customUrl)")
+        // 已接管的请求必须明确结束，避免播放器一直等待无法识别的资源。
+        reportError(loadingRequest, withErrorCode: badRequestErrorCode)
     }
 
     func bindHttpServer() {
         httpServer["/subtitle"] = { [weak self] req in
-            if let url = req.queryParams.first(where: { $0.0 == "u" })?.1 {
-                let req = url.removingPercentEncoding ?? url
-                if let content = self?.subtitles[req] {
-                    return HttpResponse.ok(.text(content))
-                }
+            // Swifter 已解码查询参数，再解码一次会改变字幕原始 URL 中的转义字符。
+            if let self, let key = req.queryParams.first(where: { $0.0 == "u" })?.1,
+               let content = self.subtitleLock.withLock({ self.subtitles[key] })
+            {
+                return HttpResponse.ok(.text(content))
             }
             return HttpResponse.notFound()
         }

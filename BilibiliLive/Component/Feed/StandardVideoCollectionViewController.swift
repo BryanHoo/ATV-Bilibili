@@ -18,6 +18,7 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
     var reloadInterval: TimeInterval = 60 * 60
     var reloading = false
     private var page = 0
+    private var paginationTask: Task<Void, Never>?
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
         return [collectionVC.collectionView]
     }
@@ -84,10 +85,12 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
         defer {
             reloading = false
         }
-        lastReloadDate = Date()
-        page = 1
+        // 分页和刷新共用子类游标，等在途分页结束后再请求首页。
+        await paginationTask?.value
         do {
             let res = try await request(page: 1)
+            lastReloadDate = Date()
+            page = 1
             collectionVC.displayDatas = []
             collectionVC.appendData(displayData: res)
         } catch let err {
@@ -100,13 +103,23 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
     // MARK: - Private
 
     private func loadMore() {
-        guard supportPullToLoad() else { return }
-        Task {
+        guard supportPullToLoad() else {
+            collectionVC.endLoading()
+            return
+        }
+        paginationTask = Task {
+            guard !reloading else {
+                collectionVC.endLoading()
+                return
+            }
             do {
-                if let res = (try? await request(page: page + 1)) {
-                    collectionVC.appendData(displayData: res)
-                    page = page + 1
-                }
+                let res = try await request(page: page + 1)
+                page += 1
+                collectionVC.appendData(displayData: res)
+            } catch {
+                // 保留当前内容和页码，下次滚动到底部时重试同一页。
+                collectionVC.endLoading()
+                Logger.warn("分页加载失败: \(error)")
             }
         }
     }

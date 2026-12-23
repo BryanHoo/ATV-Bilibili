@@ -98,20 +98,21 @@ final class FollowsGridViewController: StandardVideoCollectionViewController<Dyn
     }
 
     override func request(page: Int) async throws -> [DynamicFeedData] {
-        if page == 1 {
-            lastOffset = ""
-            nextSourcePage = 1
-        }
+        // 可能连续跳过多页空动态，整次请求成功后再提交游标。
+        var offset = page == 1 ? "" : lastOffset
+        var sourcePage = page == 1 ? 1 : nextSourcePage
 
         for _ in 0..<6 {
             try Task.checkCancellation()
-            let requestedOffset = lastOffset
-            let info = try await WebRequest.requestFollowsFeed(offset: requestedOffset, page: nextSourcePage)
+            let requestedOffset = offset
+            let info = try await WebRequest.requestFollowsFeed(offset: requestedOffset, page: sourcePage)
             try Task.checkCancellation()
-            nextSourcePage += 1
-            lastOffset = info.offset
-            Logger.debug("request page\(nextSourcePage - 1) get count:\(info.videoFeeds.count) next offset:\(info.offset)")
+            sourcePage += 1
+            offset = info.offset
+            Logger.debug("request page\(sourcePage - 1) get count:\(info.videoFeeds.count) next offset:\(info.offset)")
             if !info.videoFeeds.isEmpty || !info.has_more || info.offset == requestedOffset {
+                nextSourcePage = sourcePage
+                lastOffset = offset
                 return info.videoFeeds
             }
         }

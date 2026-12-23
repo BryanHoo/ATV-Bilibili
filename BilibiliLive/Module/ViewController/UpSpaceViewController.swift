@@ -70,8 +70,6 @@ class UpSpaceViewController: StandardVideoCollectionViewController<ApiRequest.Up
     }
 
     override func request(page: Int) async throws -> [ApiRequest.UpSpaceListData] {
-        if page == 1 { lastAid = nil }
-
         async let infoTask = WebRequest.requestUpSpaceInfo(mid: mid)
         async let relationTask = WebRequest.requestUpSpaceRelation(mid: mid)
 
@@ -88,7 +86,7 @@ class UpSpaceViewController: StandardVideoCollectionViewController<ApiRequest.Up
             return []
         }
 
-        let res = try await ApiRequest.requestUpSpaceVideo(mid: mid, lastAid: lastAid, order: sortByPlayCount ? "click" : "pubdate")
+        let res = try await ApiRequest.requestUpSpaceVideo(mid: mid, lastAid: page == 1 ? nil : lastAid, order: sortByPlayCount ? "click" : "pubdate")
         lastAid = res.last?.aid
         return res
     }
