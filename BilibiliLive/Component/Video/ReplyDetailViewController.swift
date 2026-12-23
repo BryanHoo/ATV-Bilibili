@@ -48,7 +48,7 @@ class ReplyDetailViewController: UIViewController {
         }
 
         reply.content.jump_url?.forEach { url, jump in
-            Task {
+            Task { [self] in
                 guard let bvId = await ReplyUrlBVParser.parser(url: url) else { return }
                 let button = BLCustomTextButton()
                 button.title = jump.title

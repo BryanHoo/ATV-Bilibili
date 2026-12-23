@@ -88,10 +88,10 @@ class VideoPlayListPlugin: NSObject, CommonPlayerPlugin {
                 if Settings.loopPlay {
                     await MainActor.run {
                         // 多集循环直接播放首集，单视频复用当前播放器。
-                        if let sequenceProvider, sequenceProvider.count > 1,
+                        if let sequenceProvider = self.sequenceProvider, sequenceProvider.count > 1,
                            let first = sequenceProvider.restart()
                         {
-                            onPlayNextWithInfo?(first)
+                            self.onPlayNextWithInfo?(first)
                         } else {
                             player.currentItem?.seek(to: .zero, completionHandler: nil)
                             player.play()

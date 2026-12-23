@@ -752,7 +752,7 @@ struct HistoryData: DisplayData, Codable {
     }
 
     var overlay: DisplayOverlay? {
-        var leftItems = [DisplayOverlay.DisplayOverlayItem]()
+        let leftItems = [DisplayOverlay.DisplayOverlayItem]()
         var rightItems = [DisplayOverlay.DisplayOverlayItem]()
         rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: "\(TimeInterval(progress).timeString())/\(TimeInterval(duration).timeString())"))
         return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)

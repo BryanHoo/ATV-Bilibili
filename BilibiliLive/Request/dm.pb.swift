@@ -207,31 +207,12 @@ struct DmSegMobileReply {
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 extension DmColorfulType: SwiftProtobuf._ProtoNameProviding {
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        0: .same(proto: "NoneType"),
-        60001: .same(proto: "VipGradualColor"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0NoneType\0\u{2}ai\u{e}VipGradualColor\0")
 }
 
 extension DanmakuElem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DanmakuElem"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "id"),
-        2: .same(proto: "progress"),
-        3: .same(proto: "mode"),
-        4: .same(proto: "fontsize"),
-        5: .same(proto: "color"),
-        6: .same(proto: "midHash"),
-        7: .same(proto: "content"),
-        8: .same(proto: "ctime"),
-        9: .same(proto: "weight"),
-        10: .same(proto: "action"),
-        11: .same(proto: "pool"),
-        12: .same(proto: "idStr"),
-        13: .same(proto: "attr"),
-        22: .same(proto: "animation"),
-        24: .same(proto: "colorful"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}progress\0\u{1}mode\0\u{1}fontsize\0\u{1}color\0\u{1}midHash\0\u{1}content\0\u{1}ctime\0\u{1}weight\0\u{1}action\0\u{1}pool\0\u{1}idStr\0\u{1}attr\0\u{2}\u{9}animation\0\u{2}\u{2}colorful\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -331,9 +312,7 @@ extension DanmakuElem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementati
 
 extension DanmakuAIFlag: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DanmakuAIFlag"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "dmFlags"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dmFlags\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -363,10 +342,7 @@ extension DanmakuAIFlag: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementa
 
 extension DanmakuAIFlag.DanmakuFlag: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = DanmakuAIFlag.protoMessageName + ".DanmakuFlag"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "dmid"),
-        2: .same(proto: "flag"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dmid\0\u{1}flag\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -401,10 +377,7 @@ extension DanmakuAIFlag.DanmakuFlag: SwiftProtobuf.Message, SwiftProtobuf._Messa
 
 extension DmColorful: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DmColorful"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "type"),
-        2: .same(proto: "src"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}type\0\u{1}src\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -439,12 +412,7 @@ extension DmColorful: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementatio
 
 extension DmSegMobileReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DmSegMobileReply"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "elems"),
-        2: .same(proto: "state"),
-        3: .same(proto: "aiFlag"),
-        5: .same(proto: "colorfulSrc"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}elems\0\u{1}state\0\u{1}aiFlag\0\u{2}\u{2}colorfulSrc\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {

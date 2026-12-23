@@ -34,7 +34,9 @@ class BUpnpPlugin: NSObject, CommonPlayerPlugin {
         self.player = player
         guard let duration else { return }
         observar = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1), queue: .main) { time in
-            BiliBiliUpnpDMR.shared.sendProgress(duration: duration, current: Int(time.seconds))
+            MainActor.assumeIsolated {
+                BiliBiliUpnpDMR.shared.sendProgress(duration: duration, current: Int(time.seconds))
+            }
         }
     }
 

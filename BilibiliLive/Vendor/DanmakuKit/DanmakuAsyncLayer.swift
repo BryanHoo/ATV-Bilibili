@@ -33,19 +33,6 @@ class DanmakuAsyncLayer: CALayer {
 
     private let sentinel = Sentinel()
 
-    override init() {
-        super.init()
-        contentsScale = UIScreen.main.scale
-    }
-
-    override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-    }
-
     deinit {
         sentinel.increase()
     }

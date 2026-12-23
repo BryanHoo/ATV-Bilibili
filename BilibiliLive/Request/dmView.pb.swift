@@ -375,10 +375,7 @@ struct DmWebViewReply {
 
 extension DmSegConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DmSegConfig"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "pageSize"),
-        2: .same(proto: "total"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}pageSize\0\u{1}total\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -413,11 +410,7 @@ extension DmSegConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementati
 
 extension DanmakuFlagConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DanmakuFlagConfig"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "recFlag"),
-        2: .same(proto: "recText"),
-        3: .same(proto: "recSwitch"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}recFlag\0\u{1}recText\0\u{1}recSwitch\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -457,18 +450,7 @@ extension DanmakuFlagConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
 
 extension CommandDm: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "CommandDm"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "id"),
-        2: .same(proto: "oid"),
-        3: .same(proto: "mid"),
-        4: .same(proto: "command"),
-        5: .same(proto: "content"),
-        6: .same(proto: "progress"),
-        7: .same(proto: "ctime"),
-        8: .same(proto: "mtime"),
-        9: .same(proto: "extra"),
-        10: .same(proto: "idStr"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}oid\0\u{1}mid\0\u{1}command\0\u{1}content\0\u{1}progress\0\u{1}ctime\0\u{1}mtime\0\u{1}extra\0\u{1}idStr\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -543,31 +525,7 @@ extension CommandDm: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementation
 
 extension DanmuWebPlayerConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DanmuWebPlayerConfig"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "dmSwitch"),
-        2: .same(proto: "aiSwitch"),
-        3: .same(proto: "aiLevel"),
-        4: .same(proto: "blocktop"),
-        5: .same(proto: "blockscroll"),
-        6: .same(proto: "blockbottom"),
-        7: .same(proto: "blockcolor"),
-        8: .same(proto: "blockspecial"),
-        9: .same(proto: "preventshade"),
-        10: .same(proto: "dmask"),
-        11: .same(proto: "opacity"),
-        12: .same(proto: "dmarea"),
-        13: .same(proto: "speedplus"),
-        14: .same(proto: "fontsize"),
-        15: .same(proto: "screensync"),
-        16: .same(proto: "speedsync"),
-        17: .same(proto: "fontfamily"),
-        18: .same(proto: "bold"),
-        19: .same(proto: "fontborder"),
-        20: .same(proto: "drawType"),
-        21: .same(proto: "seniorModeSwitch"),
-        22: .same(proto: "aiLevelV2"),
-        23: .same(proto: "aiLevelV2Map"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dmSwitch\0\u{1}aiSwitch\0\u{1}aiLevel\0\u{1}blocktop\0\u{1}blockscroll\0\u{1}blockbottom\0\u{1}blockcolor\0\u{1}blockspecial\0\u{1}preventshade\0\u{1}dmask\0\u{1}opacity\0\u{1}dmarea\0\u{1}speedplus\0\u{1}fontsize\0\u{1}screensync\0\u{1}speedsync\0\u{1}fontfamily\0\u{1}bold\0\u{1}fontborder\0\u{1}drawType\0\u{1}seniorModeSwitch\0\u{1}aiLevelV2\0\u{1}aiLevelV2Map\0")
 
     fileprivate class _StorageClass {
         var _dmSwitch: Bool = false
@@ -783,9 +741,7 @@ extension DanmuWebPlayerConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
 
 extension Expressions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "Expressions"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "data"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}data\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -815,11 +771,7 @@ extension Expressions: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementati
 
 extension Expressions.Expression: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = Expressions.protoMessageName + ".Expression"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "keyword"),
-        2: .same(proto: "url"),
-        3: .same(proto: "period"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}keyword\0\u{1}url\0\u{1}period\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -859,10 +811,7 @@ extension Expressions.Expression: SwiftProtobuf.Message, SwiftProtobuf._MessageI
 
 extension Expressions.Expression.Period: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = Expressions.Expression.protoMessageName + ".Period"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "start"),
-        2: .same(proto: "end"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}start\0\u{1}end\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {
@@ -897,20 +846,7 @@ extension Expressions.Expression.Period: SwiftProtobuf.Message, SwiftProtobuf._M
 
 extension DmWebViewReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
     static let protoMessageName: String = "DmWebViewReply"
-    static let _protobuf_nameMap: SwiftProtobuf._NameMap = [
-        1: .same(proto: "state"),
-        2: .same(proto: "text"),
-        3: .same(proto: "textSide"),
-        4: .same(proto: "dmSge"),
-        5: .same(proto: "flag"),
-        6: .same(proto: "specialDms"),
-        7: .same(proto: "checkBox"),
-        8: .same(proto: "count"),
-        9: .same(proto: "commandDms"),
-        10: .same(proto: "playerConfig"),
-        11: .same(proto: "reportFilterContent"),
-        12: .same(proto: "expressions"),
-    ]
+    static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}state\0\u{1}text\0\u{1}textSide\0\u{1}dmSge\0\u{1}flag\0\u{1}specialDms\0\u{1}checkBox\0\u{1}count\0\u{1}commandDms\0\u{1}playerConfig\0\u{1}reportFilterContent\0\u{1}expressions\0")
 
     mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
         while let fieldNumber = try decoder.nextFieldNumber() {

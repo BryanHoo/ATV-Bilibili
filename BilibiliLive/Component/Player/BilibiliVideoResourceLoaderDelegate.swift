@@ -684,9 +684,7 @@ private extension BilibiliVideoResourceLoaderDelegate {
         // 是否接受 bytes start-end/* 仍需真机验证（见验收 P2）。后续请求复用已缓存的 total。
         let headers = MediaRangeResponseHeaders.partialContent(range: range, totalLength: entry.totalLength)
         let downloader = entry.downloader
-        let candidates = entry.candidates
-        weak var weakSelf = self
-        return HttpResponse.raw(206, "Partial Content", headers) { writer in
+        return HttpResponse.raw(206, "Partial Content", headers) { [weak self] writer in
             let pipe = MediaBytePipe()
             let streamTask = Task {
                 await downloader.stream(range: range, to: pipe)
@@ -717,14 +715,13 @@ private extension BilibiliVideoResourceLoaderDelegate {
                 throw error
             }
             // 成功交付后异步更新诊断与 total 缓存（不阻塞 writer）
-            Task { [weakSelf, downloader, candidates, mediaID] in
+            Task { [weak self] in
                 if let total = await downloader.knownTotal() {
-                    weakSelf?.proxyRegistry.updateTotalLength(total, for: mediaID)
+                    self?.proxyRegistry.updateTotalLength(total, for: mediaID)
                 }
-                if let diag = await weakSelf?.buildAccelerationText(downloader: downloader) {
-                    weakSelf?.updateAccelerationText(diag)
+                if let diag = await self?.buildAccelerationText(downloader: downloader) {
+                    self?.updateAccelerationText(diag)
                 }
-                _ = candidates
             }
         }
     }

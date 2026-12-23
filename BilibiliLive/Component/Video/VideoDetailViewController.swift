@@ -575,7 +575,7 @@ class VideoDetailViewController: UIViewController {
     }
 
     @IBAction func actionFavorite(_ sender: Any) {
-        Task {
+        Task { [self] in
             guard let favList = try? await WebRequest.requestFavVideosList() else {
                 return
             }

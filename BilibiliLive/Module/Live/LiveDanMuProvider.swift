@@ -10,10 +10,11 @@ import Foundation
 @_spi(WebSocket) import Alamofire
 import SwiftyJSON
 
-class LiveDanMuProvider: DanmuProviderProtocol {
+@MainActor
+final class LiveDanMuProvider: DanmuProviderProtocol {
     let observerPlayerTime = false
     let enableDanmuRemoveDup: Bool
-    var onSendTextModel = PassthroughSubject<DanmakuTextCellModel, Never>()
+    let onSendTextModel = PassthroughSubject<DanmakuTextCellModel, Never>()
 
     private var websocket: WebSocketRequest?
     private var heartBeatTimer: Timer?
@@ -29,11 +30,11 @@ class LiveDanMuProvider: DanmuProviderProtocol {
         enableDanmuRemoveDup = removeDup
     }
 
-    deinit {
+    isolated deinit {
         stop()
     }
 
-    func playerTimeChange(time: TimeInterval) {}
+    nonisolated func playerTimeChange(time: TimeInterval) {}
 
     func start() async throws {
         stop()
@@ -48,14 +49,15 @@ class LiveDanMuProvider: DanmuProviderProtocol {
         afheaders.add(.userAgent(Keys.userAgent))
         afheaders.add(HTTPHeader(name: "Referer", value: Keys.referer))
 
-        websocket = AF.webSocketRequest(to: "wss://\(server.host):\(server.wss_port)/sub", headers: afheaders).streamMessageEvents { [weak self] event in
-            self?.handleWebsocketEvent(event: event)
+        // WebSocket 回调指定主队列，两个定时器也在主运行循环注册，串行维护去重集合和心跳。
+        websocket = AF.webSocketRequest(to: "wss://\(server.host):\(server.wss_port)/sub", headers: afheaders).streamMessageEvents(on: .main) { [weak self] event in
+            MainActor.assumeIsolated { self?.handleWebsocketEvent(event: event) }
         }
 
         if enableDanmuRemoveDup {
             danmuSetClearTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) {
                 [weak self] _ in
-                self?.danmuSet.removeAll(keepingCapacity: true)
+                MainActor.assumeIsolated { self?.danmuSet.removeAll(keepingCapacity: true) }
             }
         }
     }
@@ -72,7 +74,7 @@ class LiveDanMuProvider: DanmuProviderProtocol {
 
     private func setupHeartBeat() {
         heartBeatTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true, block: { [weak self] _ in
-            self?.sendHeartBeat()
+            MainActor.assumeIsolated { self?.sendHeartBeat() }
         })
         sendHeartBeat()
     }
@@ -157,11 +159,7 @@ extension LiveDanMuProvider {
 
     private func recordHistory(_ item: LiveDanmuHistoryItem?) {
         guard let item, let historyStore else { return }
-        if Thread.isMainThread {
-            historyStore.append(item)
-        } else {
-            DispatchQueue.main.async { historyStore.append(item) }
-        }
+        historyStore.append(item)
     }
 
     private func sentDanmuModel(_ model: DanmakuTextCellModel) {

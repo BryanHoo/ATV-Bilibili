@@ -985,13 +985,13 @@ actor MediaRangeDownloader {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
-            await recordFailure(host: host, category: classify(error: error, status: nil))
+            recordFailure(host: host, category: classify(error: error, status: nil))
             throw error
         }
         // TTFB：首字节（响应头）到达耗时
         let ttfb = Date().timeIntervalSince(startDate)
         guard let http = response as? HTTPURLResponse else {
-            await recordFailure(host: host, category: .network(NSError(domain: "cdn", code: -1)))
+            recordFailure(host: host, category: .network(NSError(domain: "cdn", code: -1)))
             throw MediaRangeError.upstream(status: -1)
         }
         // 取消不计入失败：调用方已取消时直接退出
@@ -999,10 +999,10 @@ actor MediaRangeDownloader {
             throw CancellationError()
         }
         guard http.statusCode == 206 else {
-            await recordFailure(host: host, category: classify(error: nil, status: http.statusCode))
+            recordFailure(host: host, category: classify(error: nil, status: http.statusCode))
             if http.statusCode == 403 || http.statusCode == 404 || http.statusCode == 416 {
                 // 403/404/416 分类，避免无限重复同一无效候选
-                await isolateSingle(host: host)
+                isolateSingle(host: host)
             }
             throw MediaRangeError.upstream(status: http.statusCode)
         }
@@ -1011,24 +1011,24 @@ actor MediaRangeDownloader {
               let parsed = MediaRangeParsing.parseContentRange(contentRangeValue)
         else {
             // 200 或缺失 Content-Range：拒绝不正确响应，不交付
-            await recordFailure(host: host, category: .mismatch)
+            recordFailure(host: host, category: .mismatch)
             throw MediaRangeError.mismatch
         }
         guard parsed.range == subrange else {
-            await recordFailure(host: host, category: .mismatch)
-            await isolateSingle(host: host)
+            recordFailure(host: host, category: .mismatch)
+            isolateSingle(host: host)
             throw MediaRangeError.mismatch
         }
         if let total = parsed.total {
             if let known = knownTotalLength, known != total {
-                await recordFailure(host: host, category: .mismatch)
-                await isolateSingle(host: host)
+                recordFailure(host: host, category: .mismatch)
+                isolateSingle(host: host)
                 throw MediaRangeError.mismatch
             }
             knownTotalLength = total
             // 区间不得超出总长
             if subrange.end >= total {
-                await recordFailure(host: host, category: .mismatch)
+                recordFailure(host: host, category: .mismatch)
                 throw MediaRangeError.unsatisfiable(total: total)
             }
         }
@@ -1046,20 +1046,20 @@ actor MediaRangeDownloader {
             case .cancelled:
                 throw CancellationError()
             case .overflow:
-                await recordFailure(host: host, category: .mismatch)
+                recordFailure(host: host, category: .mismatch)
                 throw MediaRangeError.mismatch
             case .interrupted:
-                await recordFailure(host: host, category: .truncated)
+                recordFailure(host: host, category: .truncated)
                 throw MediaRangeError.truncated
             }
         }
         // 实际数据长度校验
         guard Int64(data.count) == subrange.length else {
-            await recordFailure(host: host, category: .truncated)
+            recordFailure(host: host, category: .truncated)
             throw MediaRangeError.truncated
         }
         let transferTime = Date().timeIntervalSince(startDate)
-        await recordSuccess(host: host, bytes: Int64(data.count), ttfb: ttfb, transferTime: transferTime)
+        recordSuccess(host: host, bytes: Int64(data.count), ttfb: ttfb, transferTime: transferTime)
         return data
     }
 

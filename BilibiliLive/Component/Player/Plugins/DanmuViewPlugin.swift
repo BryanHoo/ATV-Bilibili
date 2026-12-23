@@ -11,14 +11,14 @@ import UIKit
 
 protocol DanmuProviderProtocol {
     var observerPlayerTime: Bool { get }
-    var onSendTextModel: PassthroughSubject<DanmakuTextCellModel, Never> { get }
+    @MainActor var onSendTextModel: PassthroughSubject<DanmakuTextCellModel, Never> { get }
     func playerTimeChange(time: TimeInterval)
 }
 
 class DanmuViewPlugin: NSObject {
     let danMuView = DanmakuView()
 
-    init(provider: DanmuProviderProtocol) {
+    @MainActor init(provider: DanmuProviderProtocol) {
         danmuProvider = provider
         super.init()
         provider.onSendTextModel

@@ -12,7 +12,7 @@ import UIKit
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow? {
+    var sceneWindow: UIWindow? {
         sceneDelegate?.window
     }
 

@@ -25,6 +25,6 @@ extension UIViewController {
     }
 
     static func topMostViewController() -> UIViewController {
-        return AppDelegate.shared.window!.rootViewController!.topMostViewController()
+        return AppDelegate.shared.sceneWindow!.rootViewController!.topMostViewController()
     }
 }

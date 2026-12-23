@@ -48,7 +48,7 @@ class BMaskProvider: MaskProvider {
         guard let ranges = MaskData.segmentRanges(in: data),
               videoSize.width > 0, videoSize.height > 0 else { return }
 
-        let size = await UIScreen.main.bounds.size
+        guard let size = await AppDelegate.shared.sceneWindow?.bounds.size else { return }
         let videoSize = CGSize.aspectFit(aspectRatio: videoSize, boundingSize: size)
         let x = (size.width - videoSize.width) / 2.0
         let y = (size.height - videoSize.height) / 2.0

@@ -27,7 +27,9 @@ class LivePlayerViewModel {
 
     deinit {
         retryTask?.cancel()
-        danMuProvider?.stop()
+        if let danMuProvider {
+            MainActor.callSafely { danMuProvider.stop() }
+        }
     }
 
     var onPluginReady: (([CommonPlayerPlugin]) -> Void)?

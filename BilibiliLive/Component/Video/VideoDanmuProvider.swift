@@ -36,7 +36,7 @@ struct Danmu: Codable {
     }
 }
 
-class VideoDanmuProvider: DanmuProviderProtocol {
+class VideoDanmuProvider {
     // Playback time callbacks and asynchronous initial/segment requests can overlap.
     private let stateLock = NSRecursiveLock()
     private var videoGeneration = 0
@@ -228,3 +228,6 @@ class VideoDanmuProvider: DanmuProviderProtocol {
         }
     }
 }
+
+// 点播弹幕由播放器时间队列发送，单独声明协议遵循，避免发送端继承订阅端的主线程隔离。
+extension VideoDanmuProvider: DanmuProviderProtocol {}
