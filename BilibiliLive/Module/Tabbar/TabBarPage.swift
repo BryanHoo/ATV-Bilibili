@@ -55,6 +55,26 @@ enum TabBarPage: String, CaseIterable, Codable {
         }
     }
 
+    // 侧栏和标签排序页共用同一组图标，页面移动后仍能通过图形识别。
+    var iconName: String {
+        switch self {
+        case .live: return "dot.radiowaves.left.and.right"
+        case .feed: return "house"
+        case .hot: return "flame"
+        case .ranking: return "chart.bar"
+        case .follows: return "heart.text.square"
+        case .favorite: return "star"
+        case .personal: return "person.crop.circle"
+        case .search: return "magnifyingglass"
+        case .followBangumi: return "film"
+        case .followUps: return "person.2"
+        case .toView: return "clock"
+        case .history: return "clock.arrow.circlepath"
+        case .weeklyWatch: return "calendar"
+        case .tvRecommend: return "tv"
+        }
+    }
+
     var isFixedInTabBar: Bool {
         self == .personal
     }

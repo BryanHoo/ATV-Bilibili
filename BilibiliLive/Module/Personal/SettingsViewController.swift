@@ -49,6 +49,9 @@ class SettingsViewController: UIViewController {
         }
     }
 
+    // 把栏间留白纳入列表的裁剪范围，给焦点放大、视差和阴影留出空间。
+    private static let focusPadding: CGFloat = 48
+
     let collectionView: UICollectionView = {
         let layout = UICollectionViewCompositionalLayout { sectionIndex, environment -> NSCollectionLayoutSection? in
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(68))
@@ -59,6 +62,7 @@ class SettingsViewController: UIViewController {
             group.interItemSpacing = .fixed(10)
 
             let section = NSCollectionLayoutSection(group: group)
+            section.contentInsets.leading = SettingsViewController.focusPadding
             let headerSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
                 heightDimension: .estimated(44)
@@ -84,8 +88,8 @@ class SettingsViewController: UIViewController {
         view.addSubview(collectionView)
         collectionView.remembersLastFocusedIndexPath = false
         collectionView.snp.makeConstraints { make in
-            make.top.right.bottom.equalToSuperview()
-            make.left.equalToSuperview().offset(20)
+            make.top.trailing.bottom.equalToSuperview()
+            make.leading.equalToSuperview().offset(20 - Self.focusPadding)
         }
 
         collectionView.delegate = self
@@ -367,19 +371,9 @@ extension SettingsViewController: UICollectionViewDelegate {
     }
 }
 
-class SettingsSwitchCell: BLMotionCollectionViewCell {
+class SettingsSwitchCell: BLControlCollectionViewCell {
     private let titleLabel = UILabel()
     private let descLabel = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        setupView()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
 
     func set(with model: SettingsViewController.CellModel) {
         titleLabel.text = model.title
@@ -389,14 +383,13 @@ class SettingsSwitchCell: BLMotionCollectionViewCell {
         }
     }
 
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        updateColor()
-    }
-
-    func setupView() {
+    override func setup() {
+        super.setup()
+        scaleFactor = 1.02
+        titleLabel.textColor = .label
+        descLabel.textColor = .secondaryLabel
         contentView.addSubview(titleLabel)
         contentView.addSubview(descLabel)
-        contentView.layer.cornerRadius = 10
 
         titleLabel.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(20)
@@ -410,26 +403,6 @@ class SettingsSwitchCell: BLMotionCollectionViewCell {
         }
 
         descLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        updateColor()
-    }
-
-    func updateColor() {
-        if traitCollection.userInterfaceStyle == .dark {
-            if isFocused {
-                contentView.backgroundColor = UIColor.white
-                titleLabel.textColor = UIColor.black
-                descLabel.textColor = UIColor.black
-            } else {
-                contentView.backgroundColor = UIColor.clear
-                titleLabel.textColor = UIColor.white
-                descLabel.textColor = UIColor.secondaryLabel
-            }
-        } else {
-            contentView.backgroundColor = isFocused ? UIColor.white : UIColor.clear
-            titleLabel.textColor = .black
-            descLabel.textColor = UIColor.secondaryLabel
-        }
     }
 }
 

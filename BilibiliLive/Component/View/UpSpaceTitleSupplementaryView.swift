@@ -86,12 +86,14 @@ class UpSpaceTitleSupplementaryView: UICollectionReusableView {
         despLabel.textColor = UIColor(named: "titleColor")
         despLabel.numberOfLines = 2
 
+        followButton.accessibilityLabel = "关注"
         followButton.image = UIImage(systemName: "heart")
         followButton.onImage = UIImage(systemName: "heart.fill")
         followButton.onPrimaryAction = { [weak self] _ in
             self?.followButtonTapped()
         }
 
+        blockButton.accessibilityLabel = "拉黑"
         blockButton.image = UIImage(systemName: "slash.circle")
         blockButton.onImage = UIImage(systemName: "person.crop.circle.badge.minus")
         blockButton.onPrimaryAction = { [weak self] _ in
@@ -99,6 +101,7 @@ class UpSpaceTitleSupplementaryView: UICollectionReusableView {
         }
 
         // isOn = 按播放量排序，off = 按最新发布
+        sortButton.accessibilityLabel = "按播放量排序"
         sortButton.image = UIImage(systemName: "clock")
         sortButton.onImage = UIImage(systemName: "flame.fill")
         sortButton.onPrimaryAction = { [weak self] _ in

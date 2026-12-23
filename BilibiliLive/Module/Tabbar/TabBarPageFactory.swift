@@ -50,7 +50,7 @@ class TabBarPageVCFactory {
 
         switch page {
         case .search:
-            vc.tabBarItem.image = UIImage(systemName: "magnifyingglass")
+            vc.tabBarItem.image = UIImage(systemName: page.iconName)
             vc.tabBarItem.title = nil
         default:
             vc.tabBarItem.title = page.title

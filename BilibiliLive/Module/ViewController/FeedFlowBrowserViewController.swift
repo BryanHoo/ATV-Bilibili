@@ -75,23 +75,9 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
     private let previewLoadingView = UIActivityIndicatorView(style: .large)
 
-    private let leftGradientScrimView: UIView = {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        return view
-    }()
-
-    private let bottomGradientScrimView: UIView = {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        return view
-    }()
-
-    private let infoOverlayView: UIView = {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        return view
-    }()
+    // 视频亮度不可控，提示和加载状态仅在文字、图标下方压暗，避免看起来像焦点按钮。
+    static let overlayBackgroundColor = UIColor.black.withAlphaComponent(0.68)
+    private let leftGradient = CAGradientLayer()
 
     private let previewTitleLabel: UILabel = {
         let label = UILabel()
@@ -105,7 +91,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         let label = UILabel()
         label.font = .systemFont(ofSize: 28, weight: .medium)
         label.textColor = UIColor.white.withAlphaComponent(0.85)
-        label.numberOfLines = 1
+        label.numberOfLines = 2
         return label
     }()
 
@@ -218,8 +204,8 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         listTitleLabel.text = dataSource.title
         listCollectionView.reloadData()
         emptyStateLabel.isHidden = true
-        previewHintLabel.text = dataSource.defaultPreviewHintText
-
+        previewTitleLabel.text = nil
+        previewMetaLabel.text = nil
         previewHintLabel.text = dataSource.loadingHintText
         previewLoadingView.startAnimating()
         dataLoadTask = Task { [weak self] in
@@ -351,29 +337,25 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         }
 
         previewLoadingView.hidesWhenStopped = true
+        previewLoadingView.color = .white
+        previewLoadingView.backgroundColor = Self.overlayBackgroundColor
+        previewLoadingView.cornerConfiguration = .capsule()
         previewLoadingView.snp.makeConstraints { make in
             make.center.equalToSuperview()
+            make.size.equalTo(88)
         }
 
-        view.addSubview(leftGradientScrimView)
-        view.addSubview(bottomGradientScrimView)
-
-        leftGradientScrimView.snp.makeConstraints { make in
-            make.top.leading.bottom.equalToSuperview()
-            make.width.equalToSuperview().multipliedBy(0.5)
-        }
-
-        bottomGradientScrimView.snp.makeConstraints { make in
-            make.leading.trailing.bottom.equalToSuperview()
-            make.height.equalToSuperview().multipliedBy(0.35)
-        }
+        leftGradient.colors = [Self.overlayBackgroundColor.cgColor, UIColor.clear.cgColor]
+        leftGradient.startPoint = CGPoint(x: 0, y: 0.5)
+        leftGradient.endPoint = CGPoint(x: 1, y: 0.5)
+        view.layer.insertSublayer(leftGradient, above: previewHostView.layer)
 
         view.addSubview(listTitleLabel)
         view.addSubview(listCollectionView)
 
         listTitleLabel.snp.makeConstraints { make in
             make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(12)
-            make.leading.equalToSuperview().offset(48)
+            make.leading.equalTo(view.safeAreaLayoutGuide)
         }
 
         listCollectionView.snp.makeConstraints { make in
@@ -383,29 +365,18 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
             make.width.equalTo(470)
         }
 
+        let infoOverlayView = UIStackView(arrangedSubviews: [previewTitleLabel, previewMetaLabel, previewHintLabel])
+        infoOverlayView.axis = .vertical
+        infoOverlayView.spacing = 8
+        infoOverlayView.isUserInteractionEnabled = false
+        infoOverlayView.backgroundColor = Self.overlayBackgroundColor
+        infoOverlayView.cornerConfiguration = .corners(radius: 24)
+        infoOverlayView.isLayoutMarginsRelativeArrangement = true
+        infoOverlayView.directionalLayoutMargins = .init(top: 20, leading: 24, bottom: 20, trailing: 24)
         view.addSubview(infoOverlayView)
-        infoOverlayView.addSubview(previewTitleLabel)
-        infoOverlayView.addSubview(previewMetaLabel)
-        infoOverlayView.addSubview(previewHintLabel)
-
         infoOverlayView.snp.makeConstraints { make in
-            make.trailing.equalToSuperview().offset(-60)
-            make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom).offset(-40)
-            make.width.equalTo(500)
-        }
-
-        previewTitleLabel.snp.makeConstraints { make in
-            make.top.leading.trailing.equalToSuperview()
-        }
-
-        previewMetaLabel.snp.makeConstraints { make in
-            make.top.equalTo(previewTitleLabel.snp.bottom).offset(10)
-            make.leading.trailing.equalToSuperview()
-        }
-
-        previewHintLabel.snp.makeConstraints { make in
-            make.top.equalTo(previewMetaLabel.snp.bottom).offset(8)
-            make.leading.trailing.bottom.equalToSuperview()
+            make.trailing.bottom.equalTo(view.safeAreaLayoutGuide)
+            make.width.equalTo(560)
         }
 
         view.addSubview(emptyStateLabel)
@@ -417,33 +388,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        installGradientLayers()
-    }
-
-    private func installGradientLayers() {
-        if leftGradientScrimView.layer.sublayers?.first(where: { $0 is CAGradientLayer }) == nil {
-            let leftGradient = CAGradientLayer()
-            leftGradient.colors = [UIColor.black.withAlphaComponent(0.35).cgColor,
-                                   UIColor.black.withAlphaComponent(0.0).cgColor]
-            leftGradient.startPoint = CGPoint(x: 0, y: 0.5)
-            leftGradient.endPoint = CGPoint(x: 1, y: 0.5)
-            leftGradientScrimView.layer.insertSublayer(leftGradient, at: 0)
-        }
-        if let leftGradient = leftGradientScrimView.layer.sublayers?.first as? CAGradientLayer {
-            leftGradient.frame = leftGradientScrimView.bounds
-        }
-
-        if bottomGradientScrimView.layer.sublayers?.first(where: { $0 is CAGradientLayer }) == nil {
-            let bottomGradient = CAGradientLayer()
-            bottomGradient.colors = [UIColor.black.withAlphaComponent(0.0).cgColor,
-                                     UIColor.black.withAlphaComponent(0.55).cgColor]
-            bottomGradient.startPoint = CGPoint(x: 0.5, y: 0)
-            bottomGradient.endPoint = CGPoint(x: 0.5, y: 1)
-            bottomGradientScrimView.layer.insertSublayer(bottomGradient, at: 0)
-        }
-        if let bottomGradient = bottomGradientScrimView.layer.sublayers?.first as? CAGradientLayer {
-            bottomGradient.frame = bottomGradientScrimView.bounds
-        }
+        leftGradient.frame = CGRect(x: 0, y: 0, width: view.bounds.width * 0.5, height: view.bounds.height)
     }
 
     private func restorePreviewPlaceholder(animated: Bool) {
@@ -560,10 +505,9 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
     private func updatePreviewTexts(with item: FeedFlowItem) {
         previewTitleLabel.text = item.title
-        previewMetaLabel.text = item.metaText
-        previewHintLabel.text = item.reasonText?.isEmpty == false
-            ? "\(item.reasonText ?? "") · \(dataSource.defaultPreviewHintText)"
-            : dataSource.defaultPreviewHintText
+        // 推荐理由属于视频信息，单独保留操作提示，避免长文案挤掉遥控器指引。
+        previewMetaLabel.text = [item.metaText, item.reasonText ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        previewHintLabel.text = dataSource.defaultPreviewHintText
         if let coverURL = item.coverURL {
             UIView.transition(with: previewPlaceholderView, duration: 0.25, options: .transitionCrossDissolve) {
                 self.previewPlaceholderView.kf.setImage(with: coverURL)
@@ -622,15 +566,6 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         listCollectionView.layoutIfNeeded()
     }
 
-    private func refreshVisibleListCells() {
-        listCollectionView.visibleCells.compactMap { $0 as? FeedFlowListCell }.forEach { cell in
-            guard let indexPath = listCollectionView.indexPath(for: cell),
-                  items.indices.contains(indexPath.item)
-            else { return }
-            cell.configure(with: items[indexPath.item], isCurrent: indexPath.item == focusedIndex)
-        }
-    }
-
     private func updateSelectionFromPlayInfo(_ playInfo: PlayInfo) {
         let identityKey = FeedFlowItem.identityKey(for: playInfo)
         lastPlayedItemIdentity = identityKey
@@ -654,7 +589,6 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         let targetIndexPath = IndexPath(item: targetIndex, section: 0)
         listCollectionView.selectItem(at: targetIndexPath, animated: false, scrollPosition: .centeredVertically)
         listCollectionView.scrollToItem(at: targetIndexPath, at: .centeredVertically, animated: false)
-        refreshVisibleListCells()
         schedulePreview(for: items[targetIndex])
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
@@ -718,7 +652,7 @@ extension FeedFlowBrowserViewController: UICollectionViewDataSource {
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: FeedFlowListCell.reuseID, for: indexPath) as! FeedFlowListCell
         let item = items[indexPath.item]
-        cell.configure(with: item, isCurrent: indexPath.item == focusedIndex)
+        cell.configure(with: item)
         cell.onLongPress = { [weak self] in
             guard let self else { return }
             VideoQuickActionMenu.shared.present(aid: item.aid, title: item.title, from: self)
@@ -748,7 +682,6 @@ extension FeedFlowBrowserViewController: UICollectionViewDelegate {
         collectionView.selectItem(at: nextIndexPath, animated: true, scrollPosition: .centeredVertically)
         sequenceProvider.setCurrentIndex(focusedIndex)
         schedulePreview(for: items[focusedIndex])
-        refreshVisibleListCells()
         if items.count - focusedIndex - 1 < dataSource.trailingPrefetchTargetCount {
             Task {
                 await loadMoreItemsIfNeeded(targetCount: dataSource.trailingPrefetchTargetCount,

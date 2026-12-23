@@ -113,13 +113,14 @@ extension FollowUpsViewController: UICollectionViewDelegate {
     }
 }
 
-class UpCell: BLMotionCollectionViewCell {
+class UpCell: BLControlCollectionViewCell {
     let imageView = UIImageView()
     let nameLabel = MarqueeLabel()
     let despLabel = UILabel()
 
     override func setup() {
         super.setup()
+        scaleFactor = 1.05
         contentView.addSubview(imageView)
         contentView.addSubview(nameLabel)
         contentView.addSubview(despLabel)
@@ -133,23 +134,21 @@ class UpCell: BLMotionCollectionViewCell {
 
         nameLabel.snp.makeConstraints { make in
             make.leading.equalTo(imageView.snp.trailing).offset(20)
-            make.trailing.equalToSuperview().offset(-20)
-            make.trailing.equalToSuperview()
+            make.trailing.equalToSuperview().inset(24)
             make.top.equalToSuperview().offset(30)
         }
 
         despLabel.snp.makeConstraints { make in
             make.leading.equalTo(nameLabel.snp.leading)
             make.top.equalTo(nameLabel.snp.bottom).offset(20)
-            make.trailing.equalTo(nameLabel.snp.trailing).offset(-20)
+            make.trailing.equalTo(nameLabel)
         }
 
         nameLabel.font = UIFont.systemFont(ofSize: 30, weight: .semibold)
+        nameLabel.textColor = .label
         nameLabel.fadeLength = 60
         despLabel.font = UIFont.systemFont(ofSize: 20, weight: .regular)
-        despLabel.textColor = UIColor(named: "titleColor")
-        contentView.backgroundColor = UIColor(named: "bgColor")
-        contentView.layer.cornerRadius = 16
+        despLabel.textColor = .secondaryLabel
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {

@@ -28,7 +28,7 @@ class TabBarCustomizationViewController: UIViewController {
     private let hintLabel: UILabel = {
         let label = UILabel()
         label.font = .preferredFont(forTextStyle: .footnote)
-        label.textColor = UIColor.white
+        label.textColor = .secondaryLabel
         return label
     }()
 
@@ -36,7 +36,6 @@ class TabBarCustomizationViewController: UIViewController {
         let button = BLCustomTextButton()
         button.title = "恢复默认"
         button.titleFont = .systemFont(ofSize: 30, weight: .semibold)
-        button.titleColor = UIColor.white
         return button
     }()
 
@@ -89,7 +88,6 @@ class TabBarCustomizationViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "选中项目后按播放键开始排序"
-        view.backgroundColor = .black
 
         setupUI()
         reloadPlacementsFromSettings()
@@ -301,8 +299,7 @@ extension TabBarCustomizationViewController: UICollectionViewDataSource {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TabBarTileCell.reuseID, for: indexPath) as! TabBarTileCell
         if let placement = placement(at: indexPath) {
             let page = placement.page
-            cell.configure(title: page.title,
-                           isBeingEdited: page == editingPage)
+            cell.configure(page: page, isBeingEdited: page == editingPage)
         }
         return cell
     }
@@ -366,10 +363,10 @@ extension TabBarCustomizationViewController: UICollectionViewDelegate {
 
 // MARK: - Tile Cell
 
-class TabBarTileCell: BLMotionCollectionViewCell {
+class TabBarTileCell: BLControlCollectionViewCell {
     static let reuseID = String(describing: TabBarTileCell.self)
-    private var isBeingEdited = false
 
+    private let iconView = UIImageView()
     private let titleLabel: UILabel = {
         let l = UILabel()
         l.font = .systemFont(ofSize: 28, weight: .medium)
@@ -380,81 +377,51 @@ class TabBarTileCell: BLMotionCollectionViewCell {
         return l
     }()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        setupView()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    func configure(title: String, isBeingEdited: Bool) {
-        titleLabel.text = title
-        self.isBeingEdited = isBeingEdited
-        setShaking(isBeingEdited)
-        updateAppearance()
+    func configure(page: TabBarPage, isBeingEdited: Bool) {
+        titleLabel.text = page.title
+        iconView.image = UIImage(systemName: isBeingEdited ? "arrow.up.and.down.and.arrow.left.and.right" : page.iconName)
+        accessibilityLabel = page.title
+        accessibilityValue = isBeingEdited ? "排序中" : nil
+        setShaking(isBeingEdited && !UIAccessibility.isReduceMotionEnabled)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        contentView.layer.removeAnimation(forKey: "shake")
+        layer.removeAnimation(forKey: "shake")
         transform = .identity
-        isBeingEdited = false
     }
 
     // MARK: - Private
 
     private func setShaking(_ shaking: Bool) {
         if shaking {
-            guard contentView.layer.animation(forKey: "shake") == nil else { return }
+            guard layer.animation(forKey: "shake") == nil else { return }
+            // 焦点玻璃位于 backgroundView，排序时让底板和标题一起移动。
             let anim = CAKeyframeAnimation(keyPath: "transform.rotation.z")
             anim.values = [-0.015, 0.015, -0.015]
             anim.duration = 0.22
             anim.repeatCount = .infinity
-            contentView.layer.add(anim, forKey: "shake")
+            layer.add(anim, forKey: "shake")
         } else {
-            contentView.layer.removeAnimation(forKey: "shake")
+            layer.removeAnimation(forKey: "shake")
         }
     }
 
-    private func setupView() {
-        contentView.layer.cornerRadius = 16
-        contentView.layer.cornerCurve = .continuous
-        contentView.clipsToBounds = true
-
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOffset = CGSize(width: 0, height: 8)
-        layer.shadowRadius = 12
-        layer.shadowOpacity = 0
-
-        contentView.addSubview(titleLabel)
-
-        titleLabel.snp.makeConstraints { make in
-            make.center.equalToSuperview()
-            make.leading.greaterThanOrEqualToSuperview().offset(12)
-            make.trailing.lessThanOrEqualToSuperview().offset(-12)
-        }
-        updateAppearance()
-    }
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        coordinator.addCoordinatedAnimations {
-            self.updateAppearance()
-        }
-    }
-
-    private func updateAppearance() {
-        if isFocused {
-            contentView.backgroundColor = .white
-            titleLabel.textColor = .black
-            layer.shadowOpacity = 0.3
-        } else {
-            contentView.backgroundColor = UIColor(white: 0.15, alpha: 1)
-            titleLabel.textColor = .white
-            layer.shadowOpacity = 0
+    override func setup() {
+        super.setup()
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        iconView.tintColor = .label
+        iconView.preferredSymbolConfiguration = .init(pointSize: 32, weight: .medium)
+        titleLabel.textColor = .label
+        let stack = UIStackView(arrangedSubviews: [iconView, titleLabel])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 8
+        contentView.addSubview(stack)
+        stack.snp.makeConstraints { make in
+            make.centerY.equalToSuperview()
+            make.leading.trailing.equalToSuperview().inset(12)
         }
     }
 }
@@ -467,7 +434,7 @@ class TabBarSectionHeaderView: UICollectionReusableView {
     let label: UILabel = {
         let l = UILabel()
         l.font = .systemFont(ofSize: 30, weight: .bold)
-        l.textColor = .white
+        l.textColor = .label
         return l
     }()
 

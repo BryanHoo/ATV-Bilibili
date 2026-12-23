@@ -125,6 +125,12 @@ class VideoDetailViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        // 数量会替换按钮标题，保留读屏时的操作名称。
+        followButton.accessibilityLabel = "关注"
+        likeButton.accessibilityLabel = "点赞"
+        coinButton.accessibilityLabel = "投币"
+        favButton.accessibilityLabel = "收藏"
+
         pageCollectionView.register(BLTextOnlyCollectionViewCell.self, forCellWithReuseIdentifier: String(describing: BLTextOnlyCollectionViewCell.self))
         pageCollectionView.collectionViewLayout = makePageCollectionViewLayout()
         pageCollectionView.clipsToBounds = false
@@ -169,8 +175,9 @@ class VideoDetailViewController: UIViewController {
         Task { await fetchData(loadPlayerInfo: !startsPlaybackImmediately) }
     }
 
-    override var preferredFocusedView: UIView? {
-        return playButton
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        guard let playButton else { return super.preferredFocusEnvironments }
+        return [playButton]
     }
 
     private func updatePlayProgressIfNeeded(progress: BangumiInfo.UserStatus.Progress?, episode: BangumiInfo.Episode) {

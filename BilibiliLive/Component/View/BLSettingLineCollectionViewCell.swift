@@ -7,50 +7,53 @@
 
 import UIKit
 
-class BLSettingLineCollectionViewCell: BLMotionCollectionViewCell {
-    let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .light))
-    let selectedWhiteView = UIView()
-    let titleLabel = UILabel()
-    override var isSelected: Bool {
-        didSet {
-            updateView()
-        }
-    }
+class BLSettingLineCollectionViewCell: BLControlCollectionViewCell {
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let checkmark = UIImageView(image: UIImage(systemName: "checkmark"))
 
     override func setup() {
         super.setup()
         scaleFactor = 1.05
-        contentView.addSubview(effectView)
-        effectView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+        iconView.contentMode = .scaleAspectFit
+        iconView.preferredSymbolConfiguration = .init(pointSize: 28, weight: .medium)
+        checkmark.tintColor = .label
+        checkmark.contentMode = .scaleAspectFit
+
+        let row = UIStackView(arrangedSubviews: [iconView, titleLabel, checkmark])
+        row.alignment = .center
+        row.spacing = 16
+        contentView.addSubview(row)
+        row.snp.makeConstraints { make in
+            make.leading.trailing.equalToSuperview().inset(24)
+            make.centerY.equalToSuperview()
         }
-        effectView.layer.cornerRadius = 10
-        effectView.layer.cornerCurve = .continuous
-        effectView.clipsToBounds = true
-        selectedWhiteView.backgroundColor = UIColor.white
-        selectedWhiteView.isHidden = !isFocused
-        effectView.contentView.addSubview(selectedWhiteView)
-        selectedWhiteView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+        iconView.snp.makeConstraints { make in
+            make.size.equalTo(34).priority(.high)
         }
-        effectView.contentView.addSubview(titleLabel)
-        titleLabel.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(26)
-            make.trailing.equalToSuperview().offset(20)
-            make.top.bottom.equalToSuperview().inset(8)
+        checkmark.snp.makeConstraints { make in
+            make.size.equalTo(28).priority(.high)
         }
-        titleLabel.textAlignment = .left
-        titleLabel.font = UIFont.systemFont(ofSize: 40, weight: .regular)
-        titleLabel.textColor = .black
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        updateView()
+    func configure(title: String, icon: String? = nil, destructive: Bool = false) {
+        titleLabel.text = title
+        accessibilityLabel = title
+        iconView.image = icon.flatMap { UIImage(systemName: $0) }
+        iconView.isHidden = iconView.image == nil
+        iconView.tintColor = destructive ? .systemRed : .label
+        titleLabel.textColor = destructive ? .systemRed : .label
     }
 
-    func updateView() {
-        selectedWhiteView.isHidden = !(isFocused || isSelected)
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        // 焦点只控制玻璃，选中标记始终对应正在浏览的内容。
+        checkmark.isHidden = !state.isSelected
+        titleLabel.font = .systemFont(ofSize: 34, weight: state.isSelected ? .semibold : .regular)
+        accessibilityTraits = state.isSelected ? [.button, .selected] : .button
     }
 
     static func makeLayout() -> UICollectionViewLayout {

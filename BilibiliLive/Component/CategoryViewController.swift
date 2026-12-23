@@ -22,16 +22,12 @@ class CategoryViewController: UIViewController, BLTabBarContentVCProtocol {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if categories.isEmpty {
-        } else {
-            initTypeCollectionView()
-        }
+        initTypeCollectionView()
     }
 
     func initTypeCollectionView() {
-        if typeCollectionView != nil {
-            return
-        }
+        // 收藏夹异步加载，列表为空时没有可选的首项。
+        guard typeCollectionView == nil, !categories.isEmpty else { return }
         typeCollectionView = UICollectionView(frame: .zero, collectionViewLayout: BLSettingLineCollectionViewCell.makeLayout())
         typeCollectionView.register(BLSettingLineCollectionViewCell.self, forCellWithReuseIdentifier: "cell")
         view.addSubview(typeCollectionView)
@@ -54,6 +50,7 @@ class CategoryViewController: UIViewController, BLTabBarContentVCProtocol {
     }
 
     func setViewController(vc: UIViewController) {
+        guard currentViewController !== vc else { return }
         currentViewController?.willMove(toParent: nil)
         currentViewController?.view.removeFromSuperview()
         currentViewController?.removeFromParent()
@@ -76,7 +73,7 @@ extension CategoryViewController: UICollectionViewDataSource {
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "cell", for: indexPath) as! BLSettingLineCollectionViewCell
-        cell.titleLabel.text = categories[indexPath.item].title
+        cell.configure(title: categories[indexPath.item].title)
         return cell
     }
 }
@@ -98,7 +95,7 @@ extension CategoryViewController: UICollectionViewDelegate {
             // 不自动选中
             return
         }
-        collectionView.selectItem(at: nextFocusedIndexPath, animated: true, scrollPosition: .centeredHorizontally)
+        collectionView.selectItem(at: nextFocusedIndexPath, animated: true, scrollPosition: [])
         setViewController(vc: categoryModel.contentVC)
     }
 }

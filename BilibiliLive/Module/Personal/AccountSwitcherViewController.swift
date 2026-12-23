@@ -10,7 +10,7 @@ final class AccountSwitcherViewController: UIViewController {
     private let containerView = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private let closeButton = UIButton(configuration: .glass())
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
@@ -52,6 +52,7 @@ final class AccountSwitcherViewController: UIViewController {
     }
 
     private func setupContainer() {
+        containerView.overrideUserInterfaceStyle = .dark
         containerView.clipsToBounds = true
         containerView.layer.cornerRadius = 36
         containerView.translatesAutoresizingMaskIntoConstraints = false
@@ -68,7 +69,7 @@ final class AccountSwitcherViewController: UIViewController {
         let contentView = containerView.contentView
         titleLabel.text = "账号管理"
         titleLabel.font = UIFont.systemFont(ofSize: 48, weight: .semibold)
-        titleLabel.textColor = .white
+        titleLabel.textColor = .label
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleLabel.text = "快速切换登录账号或添加新的账号"
@@ -76,9 +77,7 @@ final class AccountSwitcherViewController: UIViewController {
         subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.8)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        closeButton.setTitle("关闭", for: .normal)
-        closeButton.setTitleColor(.white, for: .normal)
-        closeButton.titleLabel?.font = UIFont.systemFont(ofSize: 30, weight: .medium)
+        closeButton.configuration?.title = "关闭"
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.addTarget(self, action: #selector(closeTapped), for: .primaryActionTriggered)
 
@@ -186,23 +185,12 @@ extension AccountSwitcherViewController: UICollectionViewDelegate {
     }
 }
 
-private final class AccountSwitcherCell: UICollectionViewCell {
+private final class AccountSwitcherCell: BLControlCollectionViewCell {
     static let reuseIdentifier = "AccountSwitcherCell"
 
     private let avatarView = UIImageView()
     private let nameLabel = UILabel()
     private let badgeLabel = UILabel()
-    private let background = UIView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        configure()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -210,17 +198,11 @@ private final class AccountSwitcherCell: UICollectionViewCell {
         badgeLabel.isHidden = true
         avatarView.backgroundColor = .clear
         avatarView.tintColor = nil
-        background.layer.borderWidth = 0
-        background.transform = .identity
     }
 
-    private func configure() {
-        contentView.clipsToBounds = false
-        background.translatesAutoresizingMaskIntoConstraints = false
-        background.backgroundColor = UIColor.white.withAlphaComponent(0.08)
-        background.layer.cornerRadius = 28
-        background.layer.borderWidth = 0
-        contentView.addSubview(background)
+    override func setup() {
+        super.setup()
+        scaleFactor = 1.06
 
         avatarView.translatesAutoresizingMaskIntoConstraints = false
         avatarView.contentMode = .scaleAspectFill
@@ -229,7 +211,7 @@ private final class AccountSwitcherCell: UICollectionViewCell {
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.font = UIFont.systemFont(ofSize: 30, weight: .medium)
-        nameLabel.textColor = .white
+        nameLabel.textColor = .label
         nameLabel.textAlignment = .center
         nameLabel.numberOfLines = 2
 
@@ -243,40 +225,25 @@ private final class AccountSwitcherCell: UICollectionViewCell {
         badgeLabel.textAlignment = .center
         badgeLabel.isHidden = true
 
-        background.addSubview(avatarView)
-        background.addSubview(nameLabel)
-        background.addSubview(badgeLabel)
+        contentView.addSubview(avatarView)
+        contentView.addSubview(nameLabel)
+        contentView.addSubview(badgeLabel)
 
         NSLayoutConstraint.activate([
-            background.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            background.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            background.topAnchor.constraint(equalTo: contentView.topAnchor),
-            background.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            avatarView.centerXAnchor.constraint(equalTo: background.centerXAnchor),
-            avatarView.topAnchor.constraint(equalTo: background.topAnchor, constant: 36),
+            avatarView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 36),
             avatarView.widthAnchor.constraint(equalToConstant: 160),
             avatarView.heightAnchor.constraint(equalTo: avatarView.widthAnchor),
 
             nameLabel.topAnchor.constraint(equalTo: avatarView.bottomAnchor, constant: 24),
-            nameLabel.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 16),
-            nameLabel.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -16),
+            nameLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            nameLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
 
             badgeLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 16),
-            badgeLabel.centerXAnchor.constraint(equalTo: background.centerXAnchor),
+            badgeLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 140),
             badgeLabel.heightAnchor.constraint(equalToConstant: 44),
         ])
-    }
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        let isFocused = (context.nextFocusedView == self)
-        coordinator.addCoordinatedAnimations {
-            self.background.layer.borderWidth = isFocused ? 4 : 0
-            self.background.layer.borderColor = isFocused ? UIColor.systemBlue.cgColor : UIColor.clear.cgColor
-            self.background.transform = isFocused ? CGAffineTransform(scaleX: 1.06, y: 1.06) : .identity
-        }
     }
 
     func configure(with account: AccountManager.Account, active: Bool) {
@@ -292,35 +259,15 @@ private final class AccountSwitcherCell: UICollectionViewCell {
     }
 }
 
-private final class AccountSwitcherAddCell: UICollectionViewCell {
+private final class AccountSwitcherAddCell: BLControlCollectionViewCell {
     static let reuseIdentifier = "AccountSwitcherAddCell"
 
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
-    private let background = UIView()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        configure()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        background.layer.borderWidth = 0
-        background.transform = .identity
-    }
-
-    private func configure() {
-        contentView.clipsToBounds = false
-        background.translatesAutoresizingMaskIntoConstraints = false
-        background.backgroundColor = UIColor.white.withAlphaComponent(0.08)
-        background.layer.cornerRadius = 28
-        contentView.addSubview(background)
+    override func setup() {
+        super.setup()
+        scaleFactor = 1.06
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.contentMode = .scaleAspectFit
@@ -330,36 +277,21 @@ private final class AccountSwitcherAddCell: UICollectionViewCell {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "添加账号"
         titleLabel.font = UIFont.systemFont(ofSize: 30, weight: .medium)
-        titleLabel.textColor = .white
+        titleLabel.textColor = .label
         titleLabel.textAlignment = .center
 
-        background.addSubview(iconView)
-        background.addSubview(titleLabel)
+        contentView.addSubview(iconView)
+        contentView.addSubview(titleLabel)
 
         NSLayoutConstraint.activate([
-            background.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            background.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            background.topAnchor.constraint(equalTo: contentView.topAnchor),
-            background.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            iconView.topAnchor.constraint(equalTo: background.topAnchor, constant: 80),
-            iconView.centerXAnchor.constraint(equalTo: background.centerXAnchor),
+            iconView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 80),
+            iconView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 120),
             iconView.heightAnchor.constraint(equalTo: iconView.widthAnchor),
 
             titleLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 24),
-            titleLabel.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -16),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
         ])
-    }
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        let isFocused = (context.nextFocusedView == self)
-        coordinator.addCoordinatedAnimations {
-            self.background.layer.borderWidth = isFocused ? 4 : 0
-            self.background.layer.borderColor = isFocused ? UIColor.systemBlue.cgColor : UIColor.clear.cgColor
-            self.background.transform = isFocused ? CGAffineTransform(scaleX: 1.06, y: 1.06) : .identity
-        }
     }
 }

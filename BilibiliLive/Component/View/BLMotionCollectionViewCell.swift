@@ -33,7 +33,7 @@ class BLMotionCollectionViewCell: UICollectionViewCell {
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
-        if isFocused {
+        if isFocused, !UIAccessibility.isReduceMotionEnabled {
             coordinator.addCoordinatedAnimations {
                 self.updateTransform()
                 self.addMotionEffect(self.motionEffectH)
@@ -50,8 +50,10 @@ class BLMotionCollectionViewCell: UICollectionViewCell {
 
     func updateTransform() {
         if isFocused {
-            transform = CGAffineTransformMakeScale(scaleFactor, scaleFactor)
-            let scaleDiff = (bounds.size.height * scaleFactor - bounds.size.height) / 2
+            // 减弱动态效果时仍保留阴影，让内容卡片也能辨认焦点。
+            let scale = UIAccessibility.isReduceMotionEnabled ? 1 : scaleFactor
+            transform = CGAffineTransformMakeScale(scale, scale)
+            let scaleDiff = (bounds.size.height * scale - bounds.size.height) / 2
             transform = CGAffineTransformTranslate(transform, 0, -scaleDiff)
             layer.shadowOffset = CGSizeMake(0, 16)
             layer.shadowOpacity = 0.2

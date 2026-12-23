@@ -5,148 +5,19 @@
 //  Created by yicheng on 2022/10/22.
 //
 
-import SnapKit
-import TVUIKit
+import UIKit
 
-@IBDesignable
-@MainActor
-class BLCustomButton: BLButton {
-    @IBInspectable var image: UIImage? {
-        didSet { updateButton() }
-    }
-
-    @IBInspectable var onImage: UIImage? {
-        didSet { updateButton() }
-    }
-
-    @IBInspectable var highLightImage: UIImage? {
-        didSet { updateButton() }
-    }
-
-    @IBInspectable var title: String? {
-        didSet {
-            updateTitleLabel()
-        }
-    }
-
-    @IBInspectable var titleColor: UIColor = UIColor.black.withAlphaComponent(0.9) {
-        didSet { titleLabel.textColor = titleColor }
-    }
-
-    @IBInspectable var titleFont: UIFont = .systemFont(ofSize: 24) {
-        didSet { titleLabel.font = titleFont }
-    }
-
-    var isOn: Bool = false {
-        didSet {
-            updateButton()
-        }
-    }
-
-    private let titleLabel = UILabel()
-    private let imageView = UIImageView()
-
-    override func setup() {
-        super.setup()
-        titleLabel.isUserInteractionEnabled = false
-        effectView.contentView.addSubview(imageView)
-        imageView.snp.makeConstraints { make in
-            make.center.equalToSuperview()
-            make.height.equalToSuperview().multipliedBy(0.5)
-            make.height.equalTo(imageView.snp.width)
-        }
-        imageView.image = image
-        addSubview(titleLabel)
-        titleLabel.textAlignment = .center
-        titleLabel.font = titleFont
-        titleLabel.textColor = titleColor
-        updateTitleLabel(force: true)
-    }
-
-    private func updateTitleLabel(force: Bool = false) {
-        let shouldHide = title == nil || title?.count == 0
-        titleLabel.text = title
-        if force || titleLabel.isHidden != shouldHide {
-            titleLabel.isHidden = shouldHide
-            if shouldHide {
-                titleLabel.snp.removeConstraints()
-            } else {
-                titleLabel.snp.makeConstraints { make in
-                    make.leading.trailing.bottom.equalToSuperview()
-                    make.top.equalTo(effectView.snp.bottom).offset(10)
-                }
-            }
-        }
-    }
-
-    private func getImage() -> UIImage? {
-        isOn ? onImage : image
-    }
-
-    private func updateButton() {
-        if isFocused {
-            imageView.image = highLightImage ?? getImage()
-            imageView.tintColor = .black
-        } else {
-            imageView.image = getImage()
-            imageView.tintColor = .white
-        }
-    }
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        updateButton()
-    }
-}
-
-@IBDesignable
-@MainActor
-class BLCustomTextButton: BLButton {
-    private let titleLabel = UILabel()
-    var object: Any?
-
-    @IBInspectable var title: String? {
-        didSet { titleLabel.text = title }
-    }
-
-    @IBInspectable var titleColor: UIColor = .white {
-        didSet { titleLabel.textColor = titleColor }
-    }
-
-    @IBInspectable var titleSelectedColor: UIColor = .black {
-        didSet { titleLabel.textColor = titleColor }
-    }
-
-    @IBInspectable var titleFont: UIFont = .systemFont(ofSize: 28) {
-        didSet { titleLabel.font = titleFont }
-    }
-
-    override func setup() {
-        super.setup()
-        effectView.layer.cornerRadius = 10
-        effectView.contentView.addSubview(titleLabel)
-        titleLabel.snp.makeConstraints { make in
-            make.top.bottom.equalToSuperview().inset(10)
-            make.left.right.equalToSuperview().inset(24)
-        }
-        titleLabel.text = title
-        titleLabel.font = titleFont
-        titleLabel.textColor = isFocused ? titleSelectedColor : titleColor
-        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-    }
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        titleLabel.textColor = isFocused ? titleSelectedColor : titleColor
-    }
-}
-
-class BLButton: UIControl {
-    private var motionEffect: UIInterpolatingMotionEffect!
-    fileprivate let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
-    private let selectedWhiteView = UIView()
-
+class BLButton: UIButton {
     var onPrimaryAction: ((BLButton) -> Void)?
+
+    @IBInspectable var title: String? {
+        get { configuration?.title }
+        set { configuration?.title = newValue }
+    }
+
+    var titleFont: UIFont = .systemFont(ofSize: 28) {
+        didSet { applyTitleFont() }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -158,58 +29,71 @@ class BLButton: UIControl {
         setup()
     }
 
-    override var canBecomeFocused: Bool { return true }
-
     func setup() {
-        isUserInteractionEnabled = true
-        motionEffect = UIInterpolatingMotionEffect(keyPath: "center.x", type: .tiltAlongHorizontalAxis)
-        motionEffect.maximumRelativeValue = 8
-        motionEffect.minimumRelativeValue = -8
-        selectedWhiteView.isHidden = !isFocused
-        addSubview(effectView)
-        effectView.isUserInteractionEnabled = false
-        effectView.layer.cornerRadius = 8
-        effectView.clipsToBounds = true
-        effectView.snp.makeConstraints { make in
-            make.top.leading.trailing.equalToSuperview()
-            make.bottom.equalToSuperview().priority(.high)
+        // 交给系统处理焦点、按压和玻璃上的前景色，保留 storyboard 和代码两种事件绑定。
+        configuration = .glass()
+        configuration?.contentInsets = .init(top: 10, leading: 24, bottom: 10, trailing: 24)
+        applyTitleFont()
+        addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onPrimaryAction?(self)
+        }, for: .primaryActionTriggered)
+    }
+
+    private func applyTitleFont() {
+        configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [titleFont] attributes in
+            var attributes = attributes
+            attributes.font = titleFont
+            return attributes
         }
-        effectView.contentView.addSubview(selectedWhiteView)
-        selectedWhiteView.backgroundColor = UIColor.white
-        selectedWhiteView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+    }
+}
+
+@IBDesignable
+class BLCustomButton: BLButton {
+    @IBInspectable var image: UIImage? {
+        didSet { setNeedsUpdateConfiguration() }
+    }
+
+    @IBInspectable var onImage: UIImage? {
+        didSet { setNeedsUpdateConfiguration() }
+    }
+
+    @IBInspectable var highLightImage: UIImage? {
+        didSet { setNeedsUpdateConfiguration() }
+    }
+
+    // tvOS 的 selected 底色接近焦点高亮，业务状态只通过图标和辅助功能传达。
+    var isOn = false {
+        didSet {
+            if isOn {
+                accessibilityTraits.insert(.selected)
+            } else {
+                accessibilityTraits.remove(.selected)
+            }
+            setNeedsUpdateConfiguration()
         }
     }
 
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        super.pressesEnded(presses, with: event)
-        if presses.first?.type == .select {
-            sendActions(for: .primaryActionTriggered)
-            onPrimaryAction?(self)
-        }
+    override func setup() {
+        super.setup()
+        titleFont = .systemFont(ofSize: 24, weight: .medium)
+        configuration?.imagePlacement = .top
+        configuration?.imagePadding = 8
+        configuration?.contentInsets = .init(top: 6, leading: 8, bottom: 6, trailing: 8)
+        configuration?.cornerStyle = .large
     }
 
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        if isFocused {
-            selectedWhiteView.isHidden = false
-            coordinator.addCoordinatedAnimations {
-                self.transform = CGAffineTransformMakeScale(1.1, 1.1)
-                let scaleDiff = (self.bounds.size.height * 1.1 - self.bounds.size.height) / 2
-                self.transform = CGAffineTransformTranslate(self.transform, 0, -scaleDiff)
-                self.layer.shadowOffset = CGSizeMake(0, 10)
-                self.layer.shadowOpacity = 0.15
-                self.layer.shadowRadius = 16.0
-                self.addMotionEffect(self.motionEffect)
-            }
-        } else {
-            selectedWhiteView.isHidden = true
-            coordinator.addCoordinatedAnimations {
-                self.transform = CGAffineTransformIdentity
-                self.layer.shadowOpacity = 0
-                self.layer.shadowOffset = CGSizeMake(0, 0)
-                self.removeMotionEffect(self.motionEffect)
-            }
-        }
+    override func updateConfiguration() {
+        super.updateConfiguration()
+        // 聚焦图标是临时反馈，移开焦点后仍要显示点赞、关注等真实状态。
+        let stateImage = isOn ? onImage ?? image : image
+        configuration?.image = isFocused ? highLightImage ?? stateImage : stateImage
+        configuration?.preferredSymbolConfigurationForImage = .init(pointSize: title == nil ? 28 : 40, weight: .medium)
     }
+}
+
+@IBDesignable
+class BLCustomTextButton: BLButton {
+    var object: Any?
 }

@@ -1,6 +1,6 @@
 ## Project Overview
 
-tvOS (Apple TV) client for the BiliBili video streaming platform. Written in Swift 5.0+, targeting tvOS 16.0+. Unsigned IPA builds are distributed via GitHub Releases (nightly tag).
+tvOS (Apple TV) client for the BiliBili video streaming platform. Written in Swift 5.0+, targeting tvOS 26.0+. Unsigned IPA builds are distributed via GitHub Releases (nightly tag).
 
 ## Build Commands
 
@@ -60,13 +60,15 @@ The app uses a layered architecture with a factory-based navigation system:
 
 All interactive cells and buttons are built for tvOS focus engine — expect scale/parallax animations on focus as a baseline.
 
-**`BLButton`** — Base `UIControl` with blur background and focus-driven parallax + shadow. Use `onPrimaryAction` callback instead of `addTarget`.
+**`BLButton`** — Base `UIButton` using the native Liquid Glass configuration and tvOS focus behavior. Use `onPrimaryAction` callback instead of `addTarget`.
 - **`BLCustomButton`** — Adds image + title label below, `isOn` toggle state, three image states (default / on / highlighted). IBDesignable.
 - **`BLCustomTextButton`** — Text-only variant; changes color on focus. Carries an optional `object: Any?` for associated data.
 
-**`BLMotionCollectionViewCell`** — Base `UICollectionViewCell` providing parallax tilt + scale-on-focus. All feed/settings cells subclass this. Override `setup()` for layout and set `scaleFactor` for zoom intensity.
-- **`BLSettingLineCollectionViewCell`** — Horizontal card, 40pt font, exposes `makeLayout()` static method returning a ready-made `NSCollectionLayoutSection` (70pt height, 0.9 group width).
-- **`BLTextOnlyCollectionViewCell`** — Dark blur card, centered multi-line label. scaleFactor = 1.15.
+**`BLMotionCollectionViewCell`** — Use for content cards such as video covers. Override `setup()` for layout and set `scaleFactor` for zoom intensity.
+
+**`BLControlCollectionViewCell`** — Use for navigation and actions. Inherits motion from `BLMotionCollectionViewCell` and applies Liquid Glass only to the focused control. Call `super.setup()` and keep the content view background clear.
+- **`BLSettingLineCollectionViewCell`** — Sidebar row with a checkmark for selection. `makeLayout()` returns a collection view layout with 70pt rows.
+- **`BLTextOnlyCollectionViewCell`** — Centered two-line control for episode navigation.
 
 **`BLOverlayView`** — Gradient overlay for feed cards. Call `configure(_ overlay: DisplayOverlay)` with left/right `DisplayOverlayItem` arrays (SF Symbol icon + text) and an optional colored badge. Used inside `FeedCollectionViewCell`.
 

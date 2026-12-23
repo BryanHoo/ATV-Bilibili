@@ -8,7 +8,7 @@
 import AVKit
 import UIKit
 
-final class VideoPlayerInfoActionCell: BLMotionCollectionViewCell {
+final class VideoPlayerInfoActionCell: BLControlCollectionViewCell {
     struct ViewModel: Hashable {
         let title: String
         let valueText: String
@@ -17,92 +17,55 @@ final class VideoPlayerInfoActionCell: BLMotionCollectionViewCell {
         let isOn: Bool
     }
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
-    private let focusedBackgroundView = UIView()
     private let imageView = UIImageView()
     private let titleLabel = UILabel()
     private let valueLabel = UILabel()
-    private var viewModel: ViewModel?
 
     override func setup() {
         super.setup()
         scaleFactor = 1.08
-        contentView.addSubview(blurView)
-        blurView.translatesAutoresizingMaskIntoConstraints = false
-        blurView.layer.cornerRadius = 18
-        blurView.layer.cornerCurve = .continuous
-        blurView.clipsToBounds = true
-
-        focusedBackgroundView.backgroundColor = .white
-        focusedBackgroundView.isHidden = true
-        blurView.contentView.addSubview(focusedBackgroundView)
-        focusedBackgroundView.translatesAutoresizingMaskIntoConstraints = false
-
+        imageView.tintColor = .label
+        titleLabel.textColor = .label
+        valueLabel.textColor = .secondaryLabel
         imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
         imageView.contentMode = .scaleAspectFit
-        blurView.contentView.addSubview(imageView)
+        contentView.addSubview(imageView)
         imageView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .systemFont(ofSize: 30, weight: .semibold)
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 2
-        blurView.contentView.addSubview(titleLabel)
+        contentView.addSubview(titleLabel)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         valueLabel.font = .systemFont(ofSize: 24, weight: .medium)
         valueLabel.textAlignment = .center
         valueLabel.numberOfLines = 1
-        blurView.contentView.addSubview(valueLabel)
+        contentView.addSubview(valueLabel)
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            blurView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            blurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            blurView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            blurView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            focusedBackgroundView.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor),
-            focusedBackgroundView.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor),
-            focusedBackgroundView.topAnchor.constraint(equalTo: blurView.contentView.topAnchor),
-            focusedBackgroundView.bottomAnchor.constraint(equalTo: blurView.contentView.bottomAnchor),
-
-            imageView.centerXAnchor.constraint(equalTo: blurView.contentView.centerXAnchor),
-            imageView.topAnchor.constraint(equalTo: blurView.contentView.topAnchor, constant: 34),
+            imageView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            imageView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 34),
             imageView.widthAnchor.constraint(equalToConstant: 54),
             imageView.heightAnchor.constraint(equalToConstant: 54),
 
-            titleLabel.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 18),
-            titleLabel.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -18),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 18),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -18),
             titleLabel.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 18),
 
-            valueLabel.leadingAnchor.constraint(equalTo: blurView.contentView.leadingAnchor, constant: 18),
-            valueLabel.trailingAnchor.constraint(equalTo: blurView.contentView.trailingAnchor, constant: -18),
+            valueLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 18),
+            valueLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -18),
             valueLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
-            valueLabel.bottomAnchor.constraint(lessThanOrEqualTo: blurView.contentView.bottomAnchor, constant: -24),
+            valueLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -24),
         ])
     }
 
     func update(viewModel: ViewModel) {
-        self.viewModel = viewModel
         titleLabel.text = viewModel.title
         valueLabel.text = viewModel.valueText
-        updateAppearance()
-    }
-
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
-        guard let viewModel else { return }
-        focusedBackgroundView.isHidden = !isFocused
         let iconName = viewModel.isOn ? viewModel.selectedImageName : viewModel.imageName
         imageView.image = UIImage(systemName: iconName)
-        let foregroundColor: UIColor = isFocused ? .black : .white
-        imageView.tintColor = foregroundColor
-        titleLabel.textColor = foregroundColor
-        valueLabel.textColor = isFocused ? UIColor.black.withAlphaComponent(0.85) : UIColor.white.withAlphaComponent(0.8)
     }
 }
 

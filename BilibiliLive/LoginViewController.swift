@@ -22,7 +22,7 @@ class LoginViewController: UIViewController {
     }()
 
     private let regenerateButton: UIButton = {
-        var config = UIButton.Configuration.plain()
+        var config = UIButton.Configuration.glass()
         config.title = "重新生成二维码"
         config.contentInsets = NSDirectionalEdgeInsets(top: 20, leading: 40, bottom: 20, trailing: 40)
 
@@ -39,7 +39,7 @@ class LoginViewController: UIViewController {
 
     private let dividerView: UIView = {
         let view = UIView()
-        view.backgroundColor = UIColor(white: 0.3333333333, alpha: 1)
+        view.backgroundColor = UIColor.label.withAlphaComponent(0.2)
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -188,8 +188,6 @@ class LoginViewController: UIViewController {
     }
 
     private func setupUI() {
-        view.backgroundColor = .black
-
         view.addSubview(leftContainerView)
         view.addSubview(dividerView)
         view.addSubview(titleLabel)
