@@ -22,7 +22,7 @@ struct Danmu: Codable {
 
     init(dm: DanmakuElem) {
         text = dm.content
-        time = TimeInterval(dm.progress / 1000)
+        time = TimeInterval(dm.progress) / 1000
         mode = dm.mode
         fontSize = dm.fontsize
         color = dm.color
@@ -31,7 +31,7 @@ struct Danmu: Codable {
 
     init(upDm dm: CommandDm) {
         text = dm.content
-        time = TimeInterval(dm.progress / 1000)
+        time = TimeInterval(dm.progress) / 1000
         isUp = true
     }
 }
@@ -192,7 +192,7 @@ class VideoDanmuProvider: DanmuProviderProtocol {
     func playerTimeChange(time: TimeInterval) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard cid != nil else { return }
+        guard cid != nil, time.isFinite, time >= 0 else { return }
 
         fetchMoreDanmuInBackground(time: time)
         let sidx = getSegmentIdx(time: time)

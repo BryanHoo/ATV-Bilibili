@@ -36,6 +36,8 @@ class DanmuViewPlugin: NSObject {
     }
 
     private let danmuProvider: DanmuProviderProtocol
+    // AVPlayer 时间回调要求串行执行，避免高密度弹幕处理占用主队列。
+    private let timeQueue = DispatchQueue(label: "video.danmu.time", qos: .userInitiated)
     private var timeObserver: Any?
     private weak var currentPlayer: AVPlayer? // 保存当前 player 的弱引用
     private var cancellable = Set<AnyCancellable>()
@@ -83,8 +85,8 @@ extension DanmuViewPlugin: CommonPlayerPlugin {
         currentPlayer = player
 
         // 添加新的 observer 并保存引用
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1),
-                                                      queue: DispatchQueue.global())
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5),
+                                                      queue: timeQueue)
         { [weak self] time in
             guard let self else { return }
             if !Defaults.shared.showDanmu { return }
