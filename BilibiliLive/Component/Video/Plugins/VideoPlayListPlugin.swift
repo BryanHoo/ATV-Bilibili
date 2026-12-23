@@ -87,11 +87,15 @@ class VideoPlayListPlugin: NSObject, CommonPlayerPlugin {
             if !(await playNext()) {
                 if Settings.loopPlay {
                     await MainActor.run {
-                        self.sequenceProvider?.reset()
-                    }
-                    if !(await playNext()) {
-                        player.currentItem?.seek(to: .zero, completionHandler: nil)
-                        player.play()
+                        // 多集循环直接播放首集，单视频复用当前播放器。
+                        if let sequenceProvider, sequenceProvider.count > 1,
+                           let first = sequenceProvider.restart()
+                        {
+                            onPlayNextWithInfo?(first)
+                        } else {
+                            player.currentItem?.seek(to: .zero, completionHandler: nil)
+                            player.play()
+                        }
                     }
                     return
                 }

@@ -9,148 +9,10 @@ import AVKit
 import Combine
 import UIKit
 
-struct PlayInfo: Hashable {
-    var aid: Int
-    var cid: Int? = 0
-    var epid: Int? = 0 // 港澳台解锁需要
-    var seasonId: Int? = 0 // 番剧 season_id
-    var ctime: Int? = 0
-    var subType: Int? = nil // 0: 普通视频 1：番剧 2：电影 3：纪录片 4：国创 5：电视剧 7：综艺
-    var lastPlayCid: Int?
-    var playTimeInSecond: Int?
-    var title: String?
-    var ownerName: String?
-    var coverURL: URL?
-
-    var isCidVaild: Bool {
-        return cid ?? 0 > 0
-    }
-
-    var isBangumi: Bool {
-        return epid ?? 0 > 0 || seasonId ?? 0 > 0
-    }
-
-    var sequenceKey: String {
-        "\(aid)-\(cid ?? 0)-\(epid ?? 0)-\(seasonId ?? 0)"
-    }
-
-    var contentIdentity: String {
-        if let epid, epid > 0 { return "epid-\(epid)" }
-        if let seasonId, seasonId > 0 { return "season-\(seasonId)" }
-        return "aid-\(aid)"
-    }
-
-    var contextKey: PlayContextKey {
-        PlayContextKey(aid: aid,
-                       cid: cid ?? 0,
-                       epid: epid ?? 0,
-                       seasonId: seasonId ?? 0)
-    }
-}
-
 enum VideoPlayerMode {
     case regular
     case preview
     case feedFlow
-}
-
-@MainActor
-final class VideoSequenceProvider {
-    private(set) var playSeq: [PlayInfo]
-    private(set) var currentIndex: Int
-    private(set) var temporaryOverrides = [PlayInfo]()
-    private let preloadThreshold: Int
-    var onNeedMore: (() async -> Void)?
-
-    init(seq: [PlayInfo], currentIndex: Int = 0, preloadThreshold: Int = 8) {
-        playSeq = seq.uniqued()
-        self.currentIndex = max(0, min(currentIndex, max(playSeq.count - 1, 0)))
-        self.preloadThreshold = preloadThreshold
-    }
-
-    var count: Int {
-        playSeq.count
-    }
-
-    var hasPrevious: Bool {
-        currentIndex > 0
-    }
-
-    var hasNext: Bool {
-        currentIndex + 1 < playSeq.count
-    }
-
-    func current() -> PlayInfo? {
-        if let temporary = temporaryOverrides.last {
-            return temporary
-        }
-        guard playSeq.indices.contains(currentIndex) else { return nil }
-        return playSeq[currentIndex]
-    }
-
-    func setCurrentIndex(_ index: Int) {
-        guard playSeq.indices.contains(index) else { return }
-        clearTemporaryOverrides()
-        currentIndex = index
-    }
-
-    func reset() {
-        clearTemporaryOverrides()
-        currentIndex = 0
-    }
-
-    func append(_ seq: [PlayInfo]) {
-        var existing = Set(playSeq.map(\.sequenceKey))
-        let newItems = seq.filter { existing.insert($0.sequenceKey).inserted }
-        playSeq.append(contentsOf: newItems)
-    }
-
-    func peekPrevious() -> PlayInfo? {
-        guard hasPrevious else { return nil }
-        return playSeq[currentIndex - 1]
-    }
-
-    func peekNext() -> PlayInfo? {
-        guard hasNext else { return nil }
-        return playSeq[currentIndex + 1]
-    }
-
-    func neighborItems(radius: Int) -> [PlayInfo] {
-        guard !playSeq.isEmpty else { return temporaryOverrides.uniqued() }
-        let lower = max(0, currentIndex - radius)
-        let upper = min(playSeq.count - 1, currentIndex + radius)
-        return ([current()].compactMap { $0 } + Array(playSeq[lower...upper])).uniqued()
-    }
-
-    func pushTemporary(_ playInfo: PlayInfo) {
-        temporaryOverrides.append(playInfo)
-    }
-
-    func clearTemporaryOverrides() {
-        temporaryOverrides.removeAll()
-    }
-
-    func movePrevious() -> PlayInfo? {
-        guard hasPrevious else { return nil }
-        clearTemporaryOverrides()
-        currentIndex -= 1
-        return playSeq[currentIndex]
-    }
-
-    func moveNext() async -> PlayInfo? {
-        await prefetchMoreIfNeeded()
-        guard !Task.isCancelled, hasNext else { return nil }
-        clearTemporaryOverrides()
-        currentIndex += 1
-        let next = playSeq[currentIndex]
-        await prefetchMoreIfNeeded()
-        return next
-    }
-
-    func prefetchMoreIfNeeded() async {
-        guard count - currentIndex - 1 < preloadThreshold else { return }
-        await onNeedMore?()
-    }
 }
 
 class VideoPlayerViewController: CommonPlayerViewController {
@@ -160,7 +22,6 @@ class VideoPlayerViewController: CommonPlayerViewController {
 
     var sequenceProvider: VideoSequenceProvider?
     var onLoadFailure: ((String) -> Void)?
-    var onPlaybackStarted: (() -> Void)?
     var onPlayInfoChanged: ((PlayInfo) -> Void)?
     var onDismissWithPlayInfo: ((PlayInfo) -> Void)?
 
@@ -269,21 +130,16 @@ class VideoPlayerViewController: CommonPlayerViewController {
         super.stopPlayback()
     }
 
-    override func playerDidStart(player: AVPlayer) {
-        switch playMode {
-        case .preview:
-            onPlaybackStarted?()
-        case .feedFlow, .regular:
-            break
-        }
-    }
-
     override func playerDidStall(player: AVPlayer) {
         guard playMode == .feedFlow else { return }
         attemptRetryOrShowRecovery(message: "播放卡住了，请选择重试或切换下一条。")
     }
 
     override func playerDidFail(player: AVPlayer) {
+        if playMode == .preview {
+            onLoadFailure?("预览加载失败")
+            return
+        }
         guard playMode == .feedFlow else {
             super.playerDidFail(player: player)
             return

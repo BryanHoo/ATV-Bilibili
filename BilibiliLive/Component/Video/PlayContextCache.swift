@@ -7,13 +7,6 @@
 
 import Foundation
 
-struct PlayContextKey: Hashable {
-    let aid: Int
-    let cid: Int
-    let epid: Int
-    let seasonId: Int
-}
-
 struct PlayContextSnapshot {
     let cid: Int
     let playerInfo: PlayerInfo?

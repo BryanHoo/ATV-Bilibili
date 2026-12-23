@@ -20,7 +20,8 @@ private final class TestVault: AccountVault {
 
 @main
 enum CoreTests {
-    static func main() throws {
+    static func main() async throws {
+        await testVideoSequence()
         try testAccounts()
         precondition([3, 1, 3, 2].uniqued() == [3, 1, 2])
         precondition([3, 2, 4, 3, 5].uniqued(excluding: [1, 2]) == [3, 4, 5])
@@ -28,7 +29,39 @@ enum CoreTests {
         testSIDX()
         testLivePackets()
         testMaskData()
-        print("账号迁移、登出恢复、列表去重、SIDX、直播消息和蒙版解析测试通过")
+        print("账号迁移、登出恢复、列表去重、播放序列、SIDX、直播消息和蒙版解析测试通过")
+    }
+
+    @MainActor
+    static func testVideoSequence() async {
+        let items = [PlayInfo(aid: 1), PlayInfo(aid: 2)]
+        let provider = VideoSequenceProvider(seq: items)
+        var requests = 0
+        provider.onNeedMore = { requests += 1 }
+        let second = await provider.moveNext()
+        precondition(second == items[1] && requests == 0, "已有下一条时不应等待分页")
+        provider.onNeedMore = { [weak provider] in
+            provider?.append([items[1], PlayInfo(aid: 3)])
+        }
+        let third = await provider.moveNext()
+        precondition(third?.aid == 3)
+        provider.onNeedMore = nil
+        let end = await provider.moveNext()
+        precondition(end == nil && provider.currentIndex == 2)
+        provider.onNeedMore = { [weak provider] in
+            provider?.setCurrentIndex(0)
+            provider?.append([PlayInfo(aid: 4)])
+        }
+        let stale = await provider.moveNext()
+        precondition(stale == nil && provider.current() == items.first, "分页返回时不能覆盖用户的新选择")
+        provider.setCurrentIndex(3)
+        provider.onNeedMore = { [weak provider] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            provider?.append([PlayInfo(aid: 5)])
+        }
+        let cancelled = await Task { await provider.moveNext() }.value
+        precondition(cancelled == nil && provider.currentIndex == 3)
+        precondition(provider.restart() == items.first && provider.currentIndex == 0)
     }
 
     static func testAccounts() throws {

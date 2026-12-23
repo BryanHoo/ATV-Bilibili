@@ -26,6 +26,8 @@ class CommonPlayerViewController: UIViewController {
             !PipRecorder.shared.playingPipViewController.contains { $0 === self }
     }
 
+    var onFirstFrameReady: (() -> Void)?
+
     /// 新 AVPlayerItem ready 后是否自动 play。换 CDN host 等场景可临时关掉，由调用方按用户暂停状态决定是否续播。
     var autoPlayWhenReady = true
     var showsPlaybackControls = true
@@ -53,6 +55,18 @@ class CommonPlayerViewController: UIViewController {
             self?.playerDidChange(player: vc.player)
         }
         observations.insert(playerObservation)
+        if onFirstFrameReady != nil {
+            // rate 变化时可能仍在缓冲。等 AVKit 确认首帧可显示再撤下封面，每个预览只触发一次。
+            let ready = playerVC.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, playerVC.isReadyForDisplay, playerVC.player?.currentItem != nil,
+                          let callback = onFirstFrameReady else { return }
+                    onFirstFrameReady = nil
+                    callback()
+                }
+            }
+            observations.insert(ready)
+        }
         activePlugins.forEach { $0.playerDidLoad(playerVC: playerVC) }
     }
 
