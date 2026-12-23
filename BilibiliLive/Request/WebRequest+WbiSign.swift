@@ -43,15 +43,8 @@ extension WebRequest {
 
     // https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/misc/sign/wbi.md#Swift
     private static func biliWbiSign(param: String, completion: @escaping (String?) -> Void) {
-        // WebId Cache
-        class WebIdCache {
-            var webId: String?
-
-            static let shared = WebIdCache()
-        }
-
         func getWebId(needRefresh: Bool = false, completion: @escaping (String?) -> Void) {
-            if let cached = WebIdCache.shared.webId, !needRefresh {
+            if let cached = WbiKeysCache.shared.webId, !needRefresh {
                 completion(cached)
                 return
             }
@@ -76,6 +69,7 @@ extension WebRequest {
                 }
             }
 
+            request.timeoutInterval = 10
             let task = URLSession.shared.dataTask(with: request) { data, response, error in
                 guard let data = data,
                       let html = String(data: data, encoding: .utf8),
@@ -92,7 +86,7 @@ extension WebRequest {
                        let range = Range(match.range(at: 1), in: html)
                     {
                         let accessId = String(html[range])
-                        WebIdCache.shared.webId = accessId
+                        WbiKeysCache.shared.webId = accessId
                         completion(accessId)
                         return
                     }
@@ -136,9 +130,7 @@ extension WebRequest {
         }
 
         func getWbiKeys(completion: @escaping (Result<(imgKey: String, subKey: String, refresh: Bool), Error>) -> Void) {
-            if let imgKey = WbiKeysCache.shared.imgKey,
-               let subKey = WbiKeysCache.shared.subKey,
-               let lastUpdate = WbiKeysCache.shared.lastUpdate,
+            if let (imgKey, subKey, lastUpdate) = WbiKeysCache.shared.keys,
                Date().timeIntervalSince(lastUpdate) < 60 * 60 * 2,
                Calendar.current.isDate(Date(), inSameDayAs: lastUpdate)
             {
@@ -151,7 +143,7 @@ extension WebRequest {
                 "Referer": Keys.referer,
             ]
 
-            AF.request("https://api.bilibili.com/x/web-interface/nav", headers: headers).responseData { response in
+            RequestSession.shared.request("https://api.bilibili.com/x/web-interface/nav", headers: headers).responseData(queue: .global(qos: .userInitiated)) { response in
                 switch response.result {
                 case let .success(value):
                     let json = JSON(value)
@@ -159,9 +151,7 @@ extension WebRequest {
                     let subURL = json["data"]["wbi_img"]["sub_url"].string ?? ""
                     let imgKey = imgURL.components(separatedBy: "/").last?.components(separatedBy: ".").first ?? ""
                     let subKey = subURL.components(separatedBy: "/").last?.components(separatedBy: ".").first ?? ""
-                    WbiKeysCache.shared.imgKey = imgKey
-                    WbiKeysCache.shared.subKey = subKey
-                    WbiKeysCache.shared.lastUpdate = Date()
+                    WbiKeysCache.shared.keys = (imgKey, subKey, Date())
                     completion(.success((imgKey, subKey, true)))
                 case let .failure(error):
                     completion(.failure(error))
@@ -224,19 +214,21 @@ extension WebRequest {
 
     // MARK: - WbiKeys Cache
 
-    class WbiKeysCache {
-        var imgKey: String?
-        var subKey: String?
-        var lastUpdate: Date?
-
+    final class WbiKeysCache {
         static let shared = WbiKeysCache()
+        private let lock = NSLock()
+        private var cachedKeys: (String, String, Date)?
+        private var cachedWebId: String?
 
-        private init() {}
+        // 后台响应可能同时刷新和清空缓存，两个密钥和时间戳必须作为同一份快照读写。
+        var keys: (String, String, Date)? {
+            get { lock.withLock { cachedKeys } }
+            set { lock.withLock { cachedKeys = newValue } }
+        }
 
-        func clear() {
-            imgKey = nil
-            subKey = nil
-            lastUpdate = nil
+        var webId: String? {
+            get { lock.withLock { cachedWebId } }
+            set { lock.withLock { cachedWebId = newValue } }
         }
     }
 }

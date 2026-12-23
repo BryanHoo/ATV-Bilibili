@@ -36,8 +36,29 @@ struct PlayURLRequestOptions: Hashable {
                                                        supportMultiAudio: false)
 }
 
-enum NoCookieSession {
-    static let session = Session(configuration: URLSessionConfiguration.ephemeral)
+// 会话创建后配置已经被复制，必须提前设置超时和 Cookie 策略。
+enum RequestSession {
+    static let shared = make(.af.default)
+    static let noCookie: Session = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        return make(configuration)
+    }()
+
+    private static func make(_ configuration: URLSessionConfiguration) -> Session {
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 10
+        return Session(configuration: configuration)
+    }
+
+    // 只在最终交付时回到主队列，避免在 JSON 解包和模型解码之间切回主线程。
+    static func deliver<T>(_ complete: ((Result<T, RequestError>) -> Void)?) -> (Result<T, RequestError>) -> Void {
+        { result in
+            guard let complete else { return }
+            DispatchQueue.main.async { complete(result) }
+        }
+    }
 }
 
 enum WebRequest {
@@ -66,12 +87,12 @@ enum WebRequest {
 //        static let spi = "https://api.bilibili.com/x/frontend/finger/spi"
     }
 
-    static func requestData(method: HTTPMethod = .get,
-                            url: URLConvertible,
-                            parameters: Parameters = [:],
-                            headers: [String: String]? = nil,
-                            noCookie: Bool = false,
-                            complete: ((Result<Data, RequestError>) -> Void)? = nil)
+    private static func requestData(method: HTTPMethod = .get,
+                                    url: URLConvertible,
+                                    parameters: Parameters = [:],
+                                    headers: [String: String]? = nil,
+                                    noCookie: Bool = false,
+                                    complete: ((Result<Data, RequestError>) -> Void)? = nil)
     {
         var parameters = parameters
         if method != .get {
@@ -94,13 +115,7 @@ enum WebRequest {
             afheaders.add(HTTPHeader(name: "Referer", value: Keys.referer))
         }
 
-        var session = Session.default
-        if noCookie {
-            session = NoCookieSession.session
-            session.sessionConfiguration.httpShouldSetCookies = false
-        }
-        session.sessionConfiguration.timeoutIntervalForResource = 10
-        session.sessionConfiguration.timeoutIntervalForRequest = 10
+        let session = noCookie ? RequestSession.noCookie : RequestSession.shared
 
         let completionHandler: (AFDataResponse<Data>) -> Void = { response in
             switch response.result {
@@ -118,14 +133,14 @@ enum WebRequest {
                                 method: method,
                                 encoding: URLEncoding.default,
                                 headers: afheaders)
-                    .responseData(completionHandler: completionHandler)
+                    .responseData(queue: .global(qos: .userInitiated), completionHandler: completionHandler)
             } else {
                 session.request(url,
                                 method: method,
                                 parameters: parameters,
                                 encoding: URLEncoding.default,
                                 headers: afheaders)
-                    .responseData(completionHandler: completionHandler)
+                    .responseData(queue: .global(qos: .userInitiated), completionHandler: completionHandler)
             }
         }
     }
@@ -137,6 +152,18 @@ enum WebRequest {
                             dataObj: String = "data",
                             noCookie: Bool = false,
                             complete: ((Result<JSON, RequestError>) -> Void)? = nil)
+    {
+        decodeJSON(method: method, url: url, parameters: parameters, headers: headers,
+                   dataObj: dataObj, noCookie: noCookie, complete: RequestSession.deliver(complete))
+    }
+
+    private static func decodeJSON(method: HTTPMethod = .get,
+                                   url: URLConvertible,
+                                   parameters: Parameters = [:],
+                                   headers: [String: String]? = nil,
+                                   dataObj: String = "data",
+                                   noCookie: Bool = false,
+                                   complete: ((Result<JSON, RequestError>) -> Void)? = nil)
     {
         requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) { response in
             switch response {
@@ -150,16 +177,13 @@ enum WebRequest {
                     // Handle captcha validation error (-352)
                     if errorCode == -352 {
                         Logger.warn("WbiSign error (code=-352), clearing cache. URL: \(url)")
-                        WbiKeysCache.shared.clear()
+                        WbiKeysCache.shared.keys = nil
                     }
 
                     complete?(.failure(.statusFail(code: errorCode, message: message)))
                     return
                 }
                 let dataj = json[dataObj]
-                #if DEBUG
-                    print("\(url) response: \(json)")
-                #endif
                 complete?(.success(dataj))
             case let .failure(err):
                 complete?(.failure(err))
@@ -176,37 +200,40 @@ enum WebRequest {
                                       noCookie: Bool = false,
                                       complete: ((Result<T, RequestError>) -> Void)?)
     {
-        requestJSON(method: method, url: url, parameters: parameters, headers: headers, dataObj: dataObj, noCookie: noCookie) { response in
+        let complete = RequestSession.deliver(complete)
+        decodeJSON(method: method, url: url, parameters: parameters, headers: headers, dataObj: dataObj, noCookie: noCookie) { response in
             switch response {
             case let .success(data):
                 do {
                     let data = try data.rawData()
                     let object = try (decoder ?? JSONDecoder()).decode(T.self, from: data)
-                    complete?(.success(object))
+                    complete(.success(object))
                 } catch let err {
                     Logger.warn("decode fail: \(err)")
-                    complete?(.failure(.decodeFail(message: err.localizedDescription + String(describing: err))))
+                    complete(.failure(.decodeFail(message: err.localizedDescription + String(describing: err))))
                 }
             case let .failure(err):
                 Logger.warn("request fail: \(err)")
-                complete?(.failure(err))
+                complete(.failure(err))
             }
         }
     }
 
     static func requestIndex(completion: (() -> Void)? = nil) {
         requestData(url: "https://www.bilibili.com") { _ in
-            CookieHandler.shared.backupCookies()
-            completion?()
+            DispatchQueue.main.async {
+                CookieHandler.shared.backupCookies()
+                completion?()
+            }
         }
     }
 
-    static func requestPB<T: SwiftProtobuf.Message>(method: HTTPMethod = .get,
-                                                    url: URLConvertible,
-                                                    parameters: Parameters = [:],
-                                                    headers: [String: String]? = nil,
-                                                    noCookie: Bool = false,
-                                                    complete: ((Result<T, RequestError>) -> Void)? = nil)
+    private static func requestPB<T: SwiftProtobuf.Message>(method: HTTPMethod = .get,
+                                                            url: URLConvertible,
+                                                            parameters: Parameters = [:],
+                                                            headers: [String: String]? = nil,
+                                                            noCookie: Bool = false,
+                                                            complete: ((Result<T, RequestError>) -> Void)? = nil)
     {
         requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) { response in
             switch response {
@@ -230,7 +257,7 @@ enum WebRequest {
                             headers: [String: String]? = nil) async throws -> JSON
     {
         return try await withCheckedThrowingContinuation { configure in
-            requestJSON(method: method, url: url, parameters: parameters, headers: headers) { resp in
+            decodeJSON(method: method, url: url, parameters: parameters, headers: headers) { resp in
                 configure.resume(with: resp)
             }
         }
@@ -466,9 +493,10 @@ extension WebRequest {
             switch response {
             case let .success(data):
                 let json = JSON(data)
-                complete?(json["number"].intValue)
+                let number = json["number"].intValue
+                DispatchQueue.main.async { complete?(number) }
             case .failure:
-                complete?(0)
+                DispatchQueue.main.async { complete?(0) }
             }
         }
     }

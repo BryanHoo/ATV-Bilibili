@@ -68,12 +68,12 @@ enum ApiRequest {
         complete?(hasAccount)
     }
 
-    static func requestJSON(_ url: URLConvertible,
-                            method: HTTPMethod = .get,
-                            parameters: Parameters = [:],
-                            auth: Bool = true,
-                            encoding: ParameterEncoding = URLEncoding.default,
-                            complete: ((Result<JSON, RequestError>) -> Void)? = nil)
+    private static func requestJSON(_ url: URLConvertible,
+                                    method: HTTPMethod = .get,
+                                    parameters: Parameters = [:],
+                                    auth: Bool = true,
+                                    encoding: ParameterEncoding = URLEncoding.default,
+                                    complete: ((Result<JSON, RequestError>) -> Void)? = nil)
     {
         var parameters = parameters
         let requestToken = auth ? getToken() : nil
@@ -81,31 +81,32 @@ enum ApiRequest {
             parameters["access_key"] = requestToken?.accessToken
         }
         parameters = sign(for: parameters)
-        AF.request(url, method: method, parameters: parameters, encoding: encoding).responseData { response in
-            switch response.result {
-            case let .success(data):
-                let json = JSON(data)
-                let errorCode = json["code"].intValue
-                if errorCode != 0 {
-                    if errorCode == -101, let requestToken {
-                        DispatchQueue.main.async {
-                            // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
-                            guard getToken() == requestToken else { return }
-                            AccountManager.shared.handleAuthenticationFailure()
-                            if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
+        RequestSession.shared.request(url, method: method, parameters: parameters, encoding: encoding)
+            .responseData(queue: .global(qos: .userInitiated)) { response in
+                switch response.result {
+                case let .success(data):
+                    let json = JSON(data)
+                    let errorCode = json["code"].intValue
+                    if errorCode != 0 {
+                        if errorCode == -101, let requestToken {
+                            DispatchQueue.main.async {
+                                // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
+                                guard getToken() == requestToken else { return }
+                                AccountManager.shared.handleAuthenticationFailure()
+                                if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
+                            }
                         }
+                        let message = json["message"].stringValue
+                        print(errorCode, message)
+                        complete?(.failure(.statusFail(code: errorCode, message: message)))
+                        return
                     }
-                    let message = json["message"].stringValue
-                    print(errorCode, message)
-                    complete?(.failure(.statusFail(code: errorCode, message: message)))
-                    return
+                    complete?(.success(json))
+                case let .failure(err):
+                    print(err)
+                    complete?(.failure(.networkFail))
                 }
-                complete?(.success(json))
-            case let .failure(err):
-                print(err)
-                complete?(.failure(.networkFail))
             }
-        }
     }
 
     static func request<T: Decodable>(_ url: URLConvertible,
@@ -116,19 +117,20 @@ enum ApiRequest {
                                       decoder: JSONDecoder = JSONDecoder(),
                                       complete: ((Result<T, RequestError>) -> Void)?)
     {
+        let complete = RequestSession.deliver(complete)
         requestJSON(url, method: method, parameters: parameters, auth: auth, encoding: encoding) { result in
             switch result {
             case let .success(data):
                 do {
                     let data = try data["data"].rawData()
                     let object = try decoder.decode(T.self, from: data)
-                    complete?(.success(object))
+                    complete(.success(object))
                 } catch let err {
                     print(err)
-                    complete?(.failure(.decodeFail(message: err.localizedDescription + String(describing: err))))
+                    complete(.failure(.decodeFail(message: err.localizedDescription + String(describing: err))))
                 }
             case let .failure(err):
-                complete?(.failure(err))
+                complete(.failure(err))
             }
         }
     }
