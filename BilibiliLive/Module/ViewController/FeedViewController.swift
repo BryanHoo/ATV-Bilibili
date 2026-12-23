@@ -20,7 +20,7 @@ class FeedViewController: StandardVideoCollectionViewController<ApiRequest.FeedR
     override func request(page: Int) async throws -> [ApiRequest.FeedResp.Items] {
         if page == 1 {
             return try await ApiRequest.getFeeds()
-        } else if let last = (collectionVC.displayDatas.last as? ApiRequest.FeedResp.Items)?.idx {
+        } else if let last = (collectionVC.lastDisplayData as? ApiRequest.FeedResp.Items)?.idx {
             return try await ApiRequest.getFeeds(lastIdx: last)
         } else {
             throw NSError(domain: "", code: -1)

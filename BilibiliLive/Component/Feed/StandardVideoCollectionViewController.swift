@@ -91,8 +91,7 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
             let res = try await request(page: 1)
             lastReloadDate = Date()
             page = 1
-            collectionVC.displayDatas = []
-            collectionVC.appendData(displayData: res)
+            collectionVC.displayDatas = res
         } catch let err {
             let alert = UIAlertController(title: "Error", message: "\(err)", preferredStyle: .alert)
             alert.addAction(.init(title: "Ok", style: .cancel))

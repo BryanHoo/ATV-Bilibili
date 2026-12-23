@@ -101,23 +101,16 @@ class FeedCollectionViewController: UIViewController {
     var headerText = ""
     var customHeaderConfig: FeedHeaderConfig?
 
+    private var snapshot = NSDiffableDataSourceSnapshot<Section, AnyDispplayData>()
+
     var displayDatas: [any DisplayData] {
-        set {
-            _displayData = newValue.map { AnyDispplayData(data: $0) }.uniqued()
-            finished = false
-        }
-        get {
-            _displayData.map { $0.data }
-        }
+        get { snapshot.itemIdentifiers.map(\.data) }
+        set { applyPage(newValue, replacing: true) }
     }
 
-    private var _displayData = [AnyDispplayData]() {
-        didSet {
-            var snapshot = NSDiffableDataSourceSnapshot<Section, AnyDispplayData>()
-            snapshot.appendSections(Section.allCases)
-            snapshot.appendItems(_displayData, toSection: .main)
-            dataSource.apply(snapshot)
-        }
+    var lastDisplayData: (any DisplayData)? {
+        guard snapshot.numberOfItems > 0 else { return nil }
+        return dataSource.itemIdentifier(for: IndexPath(item: snapshot.numberOfItems - 1, section: 0))?.data
     }
 
     private var isLoading = false
@@ -136,20 +129,31 @@ class FeedCollectionViewController: UIViewController {
     }
 
     func appendData(displayData: [any DisplayData]) {
+        applyPage(displayData, replacing: false)
+    }
+
+    private func applyPage(_ displayData: [any DisplayData], replacing: Bool) {
         isLoading = false
-        // 同时去除跨页和页内重复项，保证快照中的标识唯一且顺序不变。
-        let items = displayData.map { AnyDispplayData(data: $0) }.uniqued(excluding: _displayData)
-        if !items.isEmpty {
-            _displayData.append(contentsOf: items)
+        // 刷新直接提交新首页，避免先清空快照导致焦点丢失。空首页也必须清除旧内容。
+        if replacing || snapshot.numberOfSections == 0 {
+            snapshot = NSDiffableDataSourceSnapshot()
+            snapshot.appendSections(Section.allCases)
+            finished = false
+        }
+        // 页内按原顺序去重，跨页直接查快照已有标识，避免每次重建全部条目的集合。
+        let items = displayData.map { AnyDispplayData(data: $0) }.uniqued().filter { snapshot.indexOfItem($0) == nil }
+        if !items.isEmpty || replacing {
+            snapshot.appendItems(items, toSection: .main)
+            dataSource.apply(snapshot)
         }
         if displayData.count < pageSize - 5 || displayData.count == 0 {
             finished = true
             return
         }
 
-        if !items.isEmpty, _displayData.count < preloadCount {
+        if !items.isEmpty, snapshot.numberOfItems < preloadCount, let loadMore {
             isLoading = true
-            loadMore?()
+            loadMore()
         }
     }
 
@@ -274,8 +278,8 @@ extension FeedCollectionViewController: UICollectionViewDelegate {
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        guard !isLoading, !finished, loadMore != nil, _displayData.indices.contains(indexPath.item),
-              _displayData.count - indexPath.item <= preloadCount
+        guard !isLoading, !finished, loadMore != nil, indexPath.item < snapshot.numberOfItems,
+              snapshot.numberOfItems - indexPath.item <= preloadCount
         else {
             return
         }
