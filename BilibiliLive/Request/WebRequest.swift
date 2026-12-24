@@ -9,6 +9,7 @@ import Alamofire
 import Foundation
 import SwiftProtobuf
 import SwiftyJSON
+import Synchronization
 
 enum ValidationError: Error {
     case argumentInvalid(message: String)
@@ -44,6 +45,34 @@ enum RequestSession {
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 10
         return Session(configuration: configuration)
+    }
+
+    // 签名可能异步完成，取消和注册请求的先后顺序不确定。锁内只交换状态，
+    // 锁外取消网络任务，始终由原响应回调唯一恢复 continuation。
+    static func perform<T>(_ start: (_ register: @escaping (DataRequest) -> Void,
+                                     _ complete: @escaping (Result<T, RequestError>) -> Void) -> Void) async throws -> T
+    {
+        try Task.checkCancellation()
+        let state = Mutex((request: DataRequest?.none, cancelled: false))
+        return try await withTaskCancellationHandler {
+            let result: Result<T, RequestError> = await withCheckedContinuation { continuation in
+                start({ request in
+                    let cancelled = state.withLock {
+                        $0.request = request
+                        return $0.cancelled
+                    }
+                    if cancelled { request.cancel() }
+                }, { continuation.resume(returning: $0) })
+            }
+            try Task.checkCancellation()
+            return try result.get()
+        } onCancel: {
+            let request = state.withLock {
+                $0.cancelled = true
+                return $0.request
+            }
+            request?.cancel()
+        }
     }
 
     // 只在最终交付时回到主队列，避免在 JSON 解包和模型解码之间切回主线程。
@@ -86,7 +115,8 @@ enum WebRequest {
                                     parameters: Parameters = [:],
                                     headers: [String: String]? = nil,
                                     noCookie: Bool = false,
-                                    complete: ((Result<Data, RequestError>) -> Void)? = nil)
+                                    register: ((DataRequest) -> Void)? = nil,
+                                    complete: @escaping (Result<Data, RequestError>) -> Void)
     {
         var parameters = parameters
         if method != .get {
@@ -114,29 +144,20 @@ enum WebRequest {
         let completionHandler: (AFDataResponse<Data>) -> Void = { response in
             switch response.result {
             case let .success(data):
-                complete?(.success(data))
+                complete(.success(data))
             case let .failure(err):
                 print(err)
                 let timedOut = (err.underlyingError as? URLError)?.code == .timedOut
-                complete?(.failure(timedOut ? .timeout : .networkFail))
+                complete(.failure(timedOut ? .timeout : .networkFail))
             }
         }
 
         addWbiSign(method: method, url: url, parameters: parameters) { wbiSign in
-            if let wbiSign {
-                session.request(wbiSign,
-                                method: method,
-                                encoding: URLEncoding.default,
-                                headers: afheaders)
-                    .responseData(queue: .global(qos: .userInitiated), completionHandler: completionHandler)
-            } else {
-                session.request(url,
-                                method: method,
-                                parameters: parameters,
-                                encoding: URLEncoding.default,
-                                headers: afheaders)
-                    .responseData(queue: .global(qos: .userInitiated), completionHandler: completionHandler)
-            }
+            let request = session.request(wbiSign ?? url, method: method,
+                                          parameters: wbiSign == nil ? parameters : nil,
+                                          encoding: URLEncoding.default, headers: afheaders)
+            register?(request)
+            request.responseData(queue: .global(qos: .userInitiated), completionHandler: completionHandler)
         }
     }
 
@@ -158,9 +179,10 @@ enum WebRequest {
                                    headers: [String: String]? = nil,
                                    dataObj: String = "data",
                                    noCookie: Bool = false,
+                                   register: ((DataRequest) -> Void)? = nil,
                                    complete: ((Result<JSON, RequestError>) -> Void)? = nil)
     {
-        requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) { response in
+        requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie, register: register) { response in
             switch response {
             case let .success(data):
                 let json = JSON(data)
@@ -193,10 +215,11 @@ enum WebRequest {
                                       decoder: JSONDecoder? = nil,
                                       dataObj: String = "data",
                                       noCookie: Bool = false,
+                                      register: ((DataRequest) -> Void)? = nil,
                                       complete: ((Result<T, RequestError>) -> Void)?)
     {
         let complete = RequestSession.deliver(complete)
-        decodeJSON(method: method, url: url, parameters: parameters, headers: headers, dataObj: dataObj, noCookie: noCookie) { response in
+        decodeJSON(method: method, url: url, parameters: parameters, headers: headers, dataObj: dataObj, noCookie: noCookie, register: register) { response in
             switch response {
             case let .success(data):
                 // 取流接口可能返回业务成功但只包含验证挑战，不能当成普通视频数据解码。
@@ -233,9 +256,10 @@ enum WebRequest {
                                                             parameters: Parameters = [:],
                                                             headers: [String: String]? = nil,
                                                             noCookie: Bool = false,
+                                                            register: ((DataRequest) -> Void)? = nil,
                                                             complete: ((Result<T, RequestError>) -> Void)? = nil)
     {
-        requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) { response in
+        requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie, register: register) { response in
             switch response {
             case let .success(data):
                 do {
@@ -256,10 +280,9 @@ enum WebRequest {
                             parameters: Parameters = [:],
                             headers: [String: String]? = nil) async throws -> JSON
     {
-        return try await withCheckedThrowingContinuation { configure in
-            decodeJSON(method: method, url: url, parameters: parameters, headers: headers) { resp in
-                configure.resume(with: resp)
-            }
+        try await RequestSession.perform { register, complete in
+            decodeJSON(method: method, url: url, parameters: parameters, headers: headers,
+                       register: register, complete: complete)
         }
     }
 
@@ -271,16 +294,9 @@ enum WebRequest {
                                       noCookie: Bool = false,
                                       dataObj: String = "data") async throws -> T
     {
-        return try await withCheckedThrowingContinuation { configure in
-            request(method: method, url: url, parameters: parameters, headers: headers, decoder: decoder, dataObj: dataObj, noCookie: noCookie) {
-                (res: Result<T, RequestError>) in
-                switch res {
-                case let .success(content):
-                    configure.resume(returning: content)
-                case let .failure(err):
-                    configure.resume(throwing: err)
-                }
-            }
+        try await RequestSession.perform { register, complete in
+            request(method: method, url: url, parameters: parameters, headers: headers, decoder: decoder, dataObj: dataObj, noCookie: noCookie,
+                    register: register, complete: complete)
         }
     }
 
@@ -291,16 +307,9 @@ enum WebRequest {
                                                     noCookie: Bool = false,
                                                     dataObj _: String = "data") async throws -> T
     {
-        return try await withCheckedThrowingContinuation { configure in
-            requestPB(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie) {
-                (res: Result<T, RequestError>) in
-                switch res {
-                case let .success(content):
-                    configure.resume(returning: content)
-                case let .failure(err):
-                    configure.resume(throwing: err)
-                }
-            }
+        try await RequestSession.perform { register, complete in
+            requestPB(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie,
+                      register: register, complete: complete)
         }
     }
 }

@@ -73,6 +73,7 @@ enum ApiRequest {
                                     parameters: Parameters = [:],
                                     auth: Bool = true,
                                     encoding: ParameterEncoding = URLEncoding.default,
+                                    register: ((DataRequest) -> Void)? = nil,
                                     complete: ((Result<JSON, RequestError>) -> Void)? = nil)
     {
         var parameters = parameters
@@ -81,32 +82,33 @@ enum ApiRequest {
             parameters["access_key"] = requestToken?.accessToken
         }
         parameters = sign(for: parameters)
-        RequestSession.shared.request(url, method: method, parameters: parameters, encoding: encoding)
-            .responseData(queue: .global(qos: .userInitiated)) { response in
-                switch response.result {
-                case let .success(data):
-                    let json = JSON(data)
-                    let errorCode = json["code"].intValue
-                    if errorCode != 0 {
-                        if errorCode == -101, let requestToken {
-                            DispatchQueue.main.async {
-                                // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
-                                guard getToken() == requestToken else { return }
-                                AccountManager.shared.handleAuthenticationFailure()
-                                if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
-                            }
+        let request = RequestSession.shared.request(url, method: method, parameters: parameters, encoding: encoding)
+        register?(request)
+        request.responseData(queue: .global(qos: .userInitiated)) { response in
+            switch response.result {
+            case let .success(data):
+                let json = JSON(data)
+                let errorCode = json["code"].intValue
+                if errorCode != 0 {
+                    if errorCode == -101, let requestToken {
+                        DispatchQueue.main.async {
+                            // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
+                            guard getToken() == requestToken else { return }
+                            AccountManager.shared.handleAuthenticationFailure()
+                            if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
                         }
-                        let message = json["message"].stringValue
-                        print(errorCode, message)
-                        complete?(.failure(.statusFail(code: errorCode, message: message)))
-                        return
                     }
-                    complete?(.success(json))
-                case let .failure(err):
-                    print(err)
-                    complete?(.failure(.networkFail))
+                    let message = json["message"].stringValue
+                    print(errorCode, message)
+                    complete?(.failure(.statusFail(code: errorCode, message: message)))
+                    return
                 }
+                complete?(.success(json))
+            case let .failure(err):
+                print(err)
+                complete?(.failure(.networkFail))
             }
+        }
     }
 
     static func request<T: Decodable>(_ url: URLConvertible,
@@ -115,10 +117,11 @@ enum ApiRequest {
                                       auth: Bool = true,
                                       encoding: ParameterEncoding = URLEncoding.default,
                                       decoder: JSONDecoder = JSONDecoder(),
+                                      register: ((DataRequest) -> Void)? = nil,
                                       complete: ((Result<T, RequestError>) -> Void)?)
     {
         let complete = RequestSession.deliver(complete)
-        requestJSON(url, method: method, parameters: parameters, auth: auth, encoding: encoding) { result in
+        requestJSON(url, method: method, parameters: parameters, auth: auth, encoding: encoding, register: register) { result in
             switch result {
             case let .success(data):
                 do {
@@ -142,10 +145,9 @@ enum ApiRequest {
                                       encoding: ParameterEncoding = URLEncoding.default,
                                       decoder: JSONDecoder = JSONDecoder()) async throws -> T
     {
-        try await withCheckedThrowingContinuation { configure in
-            request(url, method: method, parameters: parameters, auth: auth, encoding: encoding, decoder: decoder) { resp in
-                configure.resume(with: resp)
-            }
+        try await RequestSession.perform { register, complete in
+            request(url, method: method, parameters: parameters, auth: auth, encoding: encoding, decoder: decoder,
+                    register: register, complete: complete)
         }
     }
 
