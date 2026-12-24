@@ -10,7 +10,7 @@ import Kingfisher
 import SnapKit
 import UIKit
 
-class UpSpaceViewController: StandardVideoCollectionViewController<ApiRequest.UpSpaceListData> {
+class UpSpaceViewController: StandardVideoCollectionViewController<UpSpaceListData> {
     var mid: Int!
 
     private var lastAid: Int?
@@ -69,7 +69,7 @@ class UpSpaceViewController: StandardVideoCollectionViewController<ApiRequest.Up
         blockedMessageLabel.isHidden = !isBlocked
     }
 
-    override func request(page: Int) async throws -> [ApiRequest.UpSpaceListData] {
+    override func request(page: Int) async throws -> [UpSpaceListData] {
         async let infoTask = WebRequest.requestUpSpaceInfo(mid: mid)
         async let relationTask = WebRequest.requestUpSpaceRelation(mid: mid)
 

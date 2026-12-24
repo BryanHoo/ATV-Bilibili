@@ -9,5 +9,6 @@ import Foundation
 
 extension Notification.Name {
     static let tabBarPagesDidChange = Notification.Name("BLTabBarViewController.tabBarPagesDidChange")
+    static let sideMenuAutoSelectDidChange = Notification.Name("Settings.sideMenuAutoSelectDidChange")
     static let followsLayoutModeDidChange = Notification.Name("FollowsViewController.layoutModeDidChange")
 }

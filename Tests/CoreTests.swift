@@ -29,6 +29,7 @@ enum CoreTests {
         testStreamSelection()
         testLiveLines()
         testRequestErrors()
+        try testUpSpaceAuthors()
         testSIDX()
         testLivePackets()
         testMaskData()
@@ -167,6 +168,20 @@ enum CoreTests {
         precondition(lines.current?.url == "b", "手动重试不能恢复其他已失败的线路")
         lines.failCurrent()
         precondition(lines.current == nil && lines.candidates == candidates)
+    }
+
+    private static func testUpSpaceAuthors() throws {
+        // 一条投稿缺少作者不能导致整页失败，也不能丢失翻页所需的 aid。
+        let json = """
+        [
+            {"title":"甲","param":"1","author":"UP","play":1,"danmaku":0,"duration":60,"ctime":1},
+            {"title":"乙","param":"2","author":null,"play":1,"danmaku":0,"duration":60,"ctime":1},
+            {"title":"丙","param":"3","play":1,"danmaku":0,"duration":60,"ctime":1}
+        ]
+        """
+        let videos = try JSONDecoder().decode([UpSpaceListData].self, from: Data(json.utf8))
+        precondition(videos.map(\.ownerName) == ["UP", "", ""])
+        precondition(videos.map(\.aid) == [1, 2, 3])
     }
 
     static func testRequestErrors() {

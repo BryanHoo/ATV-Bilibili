@@ -42,10 +42,13 @@ extension Settings {
 
     // 初始化
     static func bootstrapTabBarPlacementModelIfNeeded() {
-        if tabBarPagePlacements.isEmpty {
+        // 旧版也会持久化默认布局，只迁移与旧默认完全一致的配置，保留自定义排序和分组。
+        let saved = tabBarPagePlacements
+        let oldDefaults = defaultPlacements.filter { $0.page == .live } + defaultPlacements.filter { $0.page != .live }
+        if saved.isEmpty || saved == oldDefaults {
             tabBarPagePlacements = defaultPlacements
         } else {
-            tabBarPagePlacements = normalize(tabBarPagePlacements)
+            tabBarPagePlacements = normalize(saved)
         }
     }
 

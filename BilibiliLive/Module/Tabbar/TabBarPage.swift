@@ -7,12 +7,12 @@ import Foundation
 import UIKit
 
 enum TabBarPage: String, CaseIterable, Codable {
-    case live
     case feed
     case hot
     case ranking
     case follows
     case favorite
+    case live
     case personal
     case search
     case followBangumi
@@ -81,7 +81,7 @@ enum TabBarPage: String, CaseIterable, Codable {
 
     var requirePresentInPersonalPage: Bool {
         switch self {
-        case .favorite, .search, .followBangumi, .tvRecommend:
+        case .follows, .favorite, .search, .followBangumi, .tvRecommend:
             return true
         default:
             return false
@@ -89,7 +89,7 @@ enum TabBarPage: String, CaseIterable, Codable {
     }
 
     static var defaultTabBarPages: [TabBarPage] {
-        [.live, .feed, .hot, .ranking, .follows, .favorite, .personal, .search]
+        [.feed, .hot, .ranking, .follows, .favorite, .live, .personal, .search]
     }
 
     static var allConfigurablePages: [TabBarPage] {

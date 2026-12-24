@@ -20,6 +20,8 @@ class CategoryViewController: UIViewController, BLTabBarContentVCProtocol {
     let contentView = UIView()
     weak var currentViewController: UIViewController?
 
+    private let menuSwitch = MenuSwitchDelay()
+
     override func viewDidLoad() {
         super.viewDidLoad()
         initTypeCollectionView()
@@ -80,22 +82,17 @@ extension CategoryViewController: UICollectionViewDataSource {
 
 extension CategoryViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        menuSwitch.cancel()
         setViewController(vc: categories[indexPath.item].contentVC)
     }
 
     func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        if Settings.sideMenuAutoSelectChange == false {
-            return
+        menuSwitch.focusChanged(in: collectionView, to: context.nextFocusedIndexPath) { [weak self] next in
+            guard let self else { return }
+            let category = categories[next.item]
+            guard category.autoSelect != false else { return }
+            typeCollectionView.selectItem(at: next, animated: true, scrollPosition: [])
+            setViewController(vc: category.contentVC)
         }
-        guard let nextFocusedIndexPath = context.nextFocusedIndexPath else {
-            return
-        }
-        let categoryModel = categories[nextFocusedIndexPath.item]
-        if categoryModel.autoSelect == false {
-            // 不自动选中
-            return
-        }
-        collectionView.selectItem(at: nextFocusedIndexPath, animated: true, scrollPosition: [])
-        setViewController(vc: categoryModel.contentVC)
     }
 }

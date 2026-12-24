@@ -40,6 +40,8 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol {
     weak var currentViewController: UIViewController?
 
     var cellModels = [CellModel]()
+    private let menuSwitch = MenuSwitchDelay()
+
     override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
@@ -62,6 +64,7 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol {
     }
 
     private func setupData() {
+        menuSwitch.cancel()
         cellModels = [CellModel(title: "设置", icon: "gearshape", contentVC: SettingsViewController())]
         for page in Settings.personalPages {
             let vc = TabBarPageVCFactory.createVC(for: page)
@@ -199,6 +202,7 @@ extension PersonalViewController: UICollectionViewDataSource {
 
 extension PersonalViewController: UICollectionViewDelegate {
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        menuSwitch.cancel()
         if let action = cellModels[indexPath.item].action {
             // UICollectionView 已选中了动作行，弹窗或全屏页面不应改变右侧内容的勾选状态。
             if let index = cellModels.firstIndex(where: { $0.contentVC === currentViewController }) {
@@ -211,9 +215,10 @@ extension PersonalViewController: UICollectionViewDelegate {
     }
 
     func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        // 焦点经过时只允许切换内嵌内容，全屏页面和登出都需要明确按下确认键。
-        guard Settings.sideMenuAutoSelectChange, let next = context.nextFocusedIndexPath else { return }
-        showContent(at: next)
+        menuSwitch.focusChanged(in: collectionView, to: context.nextFocusedIndexPath) { [weak self] next in
+            // 仅切换内嵌页面，全屏入口和登出仍需确认。
+            self?.showContent(at: next)
+        }
     }
 }
 

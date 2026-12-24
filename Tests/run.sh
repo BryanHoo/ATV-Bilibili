@@ -5,7 +5,7 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
   BilibiliLive/AccountStore.swift BilibiliLive/Extensions/Array+..swift BilibiliLive/Extensions/Data+Binary.swift BilibiliLive/Component/Player/SidxParseUtil.swift \
-  BilibiliLive/Request/RequestError.swift BilibiliLive/Module/Live/LiveLineQueue.swift BilibiliLive/Component/Player/StreamMenuFormatting.swift \
+  BilibiliLive/Request/RequestError.swift BilibiliLive/Request/UpSpaceListData.swift BilibiliLive/Module/Live/LiveLineQueue.swift BilibiliLive/Component/Player/StreamMenuFormatting.swift \
   BilibiliLive/Module/Live/LiveWSHeader.swift BilibiliLive/Component/Video/MaskProvider/MaskData.swift \
   BilibiliLive/Component/Video/VideoSequenceProvider.swift Tests/CoreTests.swift -o "$build/CoreTests"
 "$build/CoreTests"

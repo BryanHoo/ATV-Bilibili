@@ -14,6 +14,7 @@ class BLSettingLineCollectionViewCell: BLControlCollectionViewCell {
 
     override func setup() {
         super.setup()
+        NotificationCenter.default.addObserver(self, selector: #selector(setNeedsUpdateConfiguration), name: .sideMenuAutoSelectDidChange, object: nil)
         scaleFactor = 1.05
         iconView.contentMode = .scaleAspectFit
         iconView.preferredSymbolConfiguration = .init(pointSize: 28, weight: .medium)
@@ -50,8 +51,8 @@ class BLSettingLineCollectionViewCell: BLControlCollectionViewCell {
 
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
-        // 焦点只控制玻璃，选中标记始终对应正在浏览的内容。
-        checkmark.isHidden = !state.isSelected
+        // 自动切换只隐藏勾选图标，保留当前内容的选中状态和辅助功能提示。
+        checkmark.isHidden = !state.isSelected || Settings.sideMenuAutoSelectChange
         titleLabel.font = .systemFont(ofSize: 34, weight: state.isSelected ? .semibold : .regular)
         accessibilityTraits = state.isSelected ? [.button, .selected] : .button
     }
