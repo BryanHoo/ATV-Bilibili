@@ -26,9 +26,7 @@ class DanmuViewPlugin: NSObject {
         provider.onSendTextModels
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
-                for model in $0 {
-                    self?.shoot(model)
-                }
+                self?.shoot($0)
             }.store(in: &cancellable)
 
         Defaults.shared.$showDanmu
@@ -47,18 +45,33 @@ class DanmuViewPlugin: NSObject {
     private weak var currentPlayer: AVPlayer? // 保存当前 player 的弱引用
     private var cancellable = Set<AnyCancellable>()
 
-    private func shoot(_ model: DanmakuCellModel) {
-        guard !danMuView.isHidden else { return }
-        // 当显示区域小于1时,将底部弹幕转为浮动弹幕
-        if danMuView.displayArea < 1, model.type == .bottom {
-            if let shootModel = model as? DanmakuTextCellModel {
-                shootModel.type = .floating
-                danMuView.shoot(danmaku: shootModel)
-                return
+    private func shoot(_ models: [DanmakuTextCellModel]) {
+        guard !danMuView.isHidden, danMuView.status == .play else { return }
+        let convertBottom = danMuView.displayArea < 1
+        let width = danMuView.bounds.width
+        var blockedSpeed = CGFloat.infinity
+        var topFull = false
+        var bottomFull = false
+        for model in models {
+            if convertBottom, model.type == .bottom { model.type = .floating }
+            // 只在本次同步派发中复用满轨结果。新模型成功上屏时由轨道写入 track。
+            // 滚动弹幕越快越容易追尾，较慢的仍需单独检查，不能整批丢弃。
+            switch model.type {
+            case .floating:
+                let speed = (width + model.size.width) / CGFloat(model.displayTime)
+                if speed >= blockedSpeed { continue }
+                danMuView.shoot(danmaku: model)
+                if model.track == nil { blockedSpeed = speed }
+            case .top:
+                if topFull { continue }
+                danMuView.shoot(danmaku: model)
+                topFull = model.track == nil
+            case .bottom:
+                if bottomFull { continue }
+                danMuView.shoot(danmaku: model)
+                bottomFull = model.track == nil
             }
         }
-
-        danMuView.shoot(danmaku: model)
     }
 }
 

@@ -143,7 +143,8 @@ class DanmakuFloatingTrack: NSObject, DanmakuTrack, CAAnimationDelegate {
 
     func pause() {
         for cell in cells {
-            cell.center = CGPoint(x: cell.realFrame.midX, y: cell.realFrame.midY)
+            let frame = cell.realFrame
+            cell.center = CGPoint(x: frame.midX, y: frame.midY)
             cell.layer.removeAllAnimations()
         }
     }
@@ -152,7 +153,8 @@ class DanmakuFloatingTrack: NSObject, DanmakuTrack, CAAnimationDelegate {
         guard let findCell = cells.first(where: { c -> Bool in
             return c.model?.isEqual(to: danmaku) ?? false
         }) else { return false }
-        findCell.center = CGPoint(x: findCell.realFrame.midX, y: findCell.realFrame.midY)
+        let frame = findCell.realFrame
+        findCell.center = CGPoint(x: frame.midX, y: frame.midY)
         findCell.layer.removeAllAnimations()
         return true
     }
@@ -186,7 +188,8 @@ class DanmakuFloatingTrack: NSObject, DanmakuTrack, CAAnimationDelegate {
         let syncFrame = CGRect(x: view!.frame.width - totalWidth * CGFloat(progress), y: positionY - danmaku.size.height / 2.0, width: danmaku.size.width, height: danmaku.size.height)
         return cells.first(where: { cell -> Bool in
             // realFrame是presentationLayer的frame，只有坐标是可靠的，size并不可靠，因此这里要使用cell设置size
-            let cellRealyFrame = CGRect(x: cell.realFrame.midX - cell.bounds.width / 2.0, y: cell.realFrame.midY - cell.bounds.height / 2.0, width: cell.bounds.width, height: cell.bounds.height)
+            let frame = cell.realFrame
+            let cellRealyFrame = CGRect(x: frame.midX - cell.bounds.width / 2.0, y: frame.midY - cell.bounds.height / 2.0, width: cell.bounds.width, height: cell.bounds.height)
             return cellRealyFrame.intersects(syncFrame)
         }) == nil
     }

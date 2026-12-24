@@ -44,11 +44,7 @@ open class DanmakuCell: UIView {
 
 extension DanmakuCell {
     var realFrame: CGRect {
-        if layer.presentation() != nil {
-            return layer.presentation()!.frame
-        } else {
-            return frame
-        }
+        layer.presentation()?.frame ?? frame
     }
 
     func setupLayer() {

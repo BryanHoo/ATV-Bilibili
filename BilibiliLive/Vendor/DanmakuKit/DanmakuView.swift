@@ -182,7 +182,7 @@ public class DanmakuView: UIView {
         }
     }
 
-    private var danmakuPool: [String: [DanmakuCell]] = [:]
+    private var danmakuPool: [ObjectIdentifier: [DanmakuCell]] = [:]
 
     private var floatingTracks: [DanmakuTrack] = []
 
@@ -320,15 +320,7 @@ public extension DanmakuView {
 
     func stop() {
         guard status != .stop else { return }
-        for floatingTrack in floatingTracks {
-            floatingTrack.stop()
-        }
-        for topTrack in topTracks {
-            topTrack.stop()
-        }
-        for bottomTrack in bottomTracks {
-            bottomTrack.stop()
-        }
+        clean()
         status = .stop
     }
 
@@ -416,6 +408,13 @@ public extension DanmakuView {
         floatingTracks.forEach { $0.clean() }
         bottomTracks.forEach { $0.clean() }
         topTracks.forEach { $0.clean() }
+        // 复用单元仍挂在屏幕外，隐藏弹幕或切集时同时释放视图及其位图。
+        for cells in danmakuPool.values {
+            for cell in cells {
+                cell.removeFromSuperview()
+            }
+        }
+        danmakuPool.removeAll()
     }
 
     /// When you change some properties of the danmakuView or cellModel that might affect the danmaku, you must make changes in the closure of this method.
@@ -587,41 +586,35 @@ private extension DanmakuView {
     }
 
     func obtainCell(with danmaku: DanmakuCellModel) -> DanmakuCell? {
-        var cell: DanmakuCell?
-        if enableCellReusable {
-            var cells = danmakuPool[NSStringFromClass(danmaku.cellClass)]
-            if cells == nil {
-                cells = []
-            }
-            cell = (cells?.count ?? 0) > 0 ? cells?.removeFirst() : nil
-            danmakuPool[NSStringFromClass(danmaku.cellClass)] = cells
-        }
-
         let frame = CGRect(x: bounds.width, y: 0, width: danmaku.size.width, height: danmaku.size.height)
-        if cell == nil {
-            guard let cls = NSClassFromString(NSStringFromClass(danmaku.cellClass)) as? DanmakuCell.Type else {
-                assertionFailure("Launched Danmaku must inherit from DanmakuCell!")
-                return nil
-            }
-            cell = cls.init(frame: frame)
-            cell?.model = danmaku
-            let tap = UITapGestureRecognizer(target: self, action: #selector(danmakuDidTap(_:)))
-            cell?.addGestureRecognizer(tap)
-        } else {
-            cell?.frame = frame
-            cell?.model = danmaku
-            delegate?.danmakuView(self, dequeueReusable: cell!)
+        // 直接在字典中从尾部取用，避免复制数组和移动全部剩余元素。
+        if enableCellReusable, let cell = danmakuPool[ObjectIdentifier(danmaku.cellClass)]?.popLast() {
+            cell.frame = frame
+            cell.model = danmaku
+            delegate?.danmakuView(self, dequeueReusable: cell)
+            return cell
         }
+        let cell = danmaku.cellClass.init(frame: frame)
+        cell.model = danmaku
+        let tap = UITapGestureRecognizer(target: self, action: #selector(danmakuDidTap(_:)))
+        cell.addGestureRecognizer(tap)
         return cell
     }
 
     func cellPlayingStop(_ cell: DanmakuCell) {
-        guard enableCellReusable else { return }
-        guard let cs = cell.model?.cellClass else { return }
+        guard enableCellReusable, let cls = cell.model?.cellClass else {
+            cell.removeFromSuperview()
+            return
+        }
         delegate?.danmakuView(self, didEndDisplaying: cell)
-        guard var array = danmakuPool[NSStringFromClass(cs)] else { return }
-        array.append(cell)
-        danmakuPool[NSStringFromClass(cs)] = array
+        let key = ObjectIdentifier(cls)
+        // 每类只留一轮铺满屏幕所需的空闲单元，避免高峰后持续保有大量离屏图层。
+        guard (danmakuPool[key]?.count ?? 0) < floatingTracks.count else {
+            cell.removeFromSuperview()
+            return
+        }
+        cell.layer.contents = nil
+        danmakuPool[key, default: []].append(cell)
     }
 
     @objc
