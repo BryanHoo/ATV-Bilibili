@@ -10,7 +10,7 @@ import SnapKit
 import UIKit
 
 class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol {
-    private let preloadDelayNs: UInt64 = 1_000_000_000
+    private let preloadDelayNs: UInt64 = 1_500_000_000
     private let dataSource: FeedFlowDataSource
 
     private var items = [FeedFlowItem]()
@@ -426,16 +426,9 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private func schedulePreview(for item: FeedFlowItem) {
         // 数据回填和焦点同步都可能触发调度。离屏时留给恢复入口处理，同一条目只启动一次。
         guard canPreview, previewItem != item else { return }
+        suspendPreview(cancelWarmups: playbackWarmupTask != nil)
         previewItem = item
-        previewTask?.cancel()
-        playbackWarmupTask?.cancel()
-        Task { [mediaWarmupManager] in
-            await mediaWarmupManager.cancelAll()
-        }
-        removePreviewController()
-        restorePreviewPlaceholder(animated: false)
         updatePreviewTexts(with: item)
-        previewLoadingView.startAnimating()
         emptyStateLabel.isHidden = true
         previewTask = Task { [weak self, preloadDelayNs] in
             try? await Task.sleep(nanoseconds: preloadDelayNs)
@@ -447,13 +440,15 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
                 previewItem = nil
                 return
             }
+            // 快速滚动时只更新文字，停稳后才解码全屏封面、显示加载状态并创建播放器。
+            loadPreviewCover(for: item)
+            previewLoadingView.startAnimating()
             // 当前播放器会复用缓存和在途请求。邻居预热留到首帧之后，避免拖慢当前焦点。
             installPreviewController(for: item)
         }
     }
 
     private func installPreviewController(for item: FeedFlowItem) {
-        removePreviewController()
         let controller = VideoPlayerViewController(playInfo: item.playInfo,
                                                    playMode: .preview,
                                                    playContextCache: playContextCache,
@@ -485,13 +480,18 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     private func removePreviewController() {
-        previewController?.onFirstFrameReady = nil
-        previewController?.onLoadFailure = nil
-        previewController?.stopPlayback()
-        previewController?.willMove(toParent: nil)
-        previewController?.view.removeFromSuperview()
-        previewController?.removeFromParent()
+        guard let controller = previewController else { return }
         previewController = nil
+        controller.onFirstFrameReady = nil
+        controller.onLoadFailure = nil
+        controller.view.alpha = 0
+        controller.stopPlayback()
+        // 焦点更新期间不改动子控制器层级，下一轮只移除已停止的旧播放器。
+        Task { @MainActor in
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
     }
 
     private func suspendPreview(cancelWarmups: Bool = true) {
@@ -519,13 +519,12 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         // 推荐理由属于视频信息，单独保留操作提示，避免长文案挤掉遥控器指引。
         previewMetaLabel.text = [item.metaText, item.reasonText ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         previewHintLabel.text = dataSource.defaultPreviewHintText
-        // 空地址也交给 Kingfisher，使上一张封面的迟到回调失效。
-        previewPlaceholderView.kf.cancelDownloadTask()
-        UIView.transition(with: previewPlaceholderView, duration: 0.25, options: .transitionCrossDissolve) {
-            self.previewPlaceholderView.kf.setImage(with: item.coverURL, options: [
-                .processor(DownsamplingImageProcessor(size: CGSize(width: 1920, height: 1080))),
-            ])
-        }
+    }
+
+    private func loadPreviewCover(for item: FeedFlowItem) {
+        previewPlaceholderView.kf.setImage(with: item.coverURL, options: [
+            .processor(DownsamplingImageProcessor(size: CGSize(width: 1920, height: 1080))),
+        ])
     }
 
     private func prioritizedPlaybackWarmupInfos(for item: FeedFlowItem) -> [PlayInfo] {
@@ -678,7 +677,12 @@ extension FeedFlowBrowserViewController: UICollectionViewDelegate {
     {
         guard let nextIndexPath = context.nextFocusedIndexPath,
               items.indices.contains(nextIndexPath.item)
-        else { return }
+        else {
+            if context.previouslyFocusedIndexPath != nil, canPreview {
+                suspendPreview()
+            }
+            return
+        }
         focusedIndex = nextIndexPath.item
         collectionView.selectItem(at: nextIndexPath, animated: true, scrollPosition: .centeredVertically)
         sequenceProvider.setCurrentIndex(focusedIndex)

@@ -1,11 +1,12 @@
 {
   "images" : [
     {
-      "filename" : "Bilibili-Wallpapers-3.jpg",
+      "filename" : "top_shelf_wide@1x.jpg",
       "idiom" : "tv",
       "scale" : "1x"
     },
     {
+      "filename" : "top_shelf_wide@2x.jpg",
       "idiom" : "tv",
       "scale" : "2x"
     },
