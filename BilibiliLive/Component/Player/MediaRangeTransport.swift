@@ -37,6 +37,16 @@ struct MediaByteRange: Equatable, Hashable, Sendable {
         self.end = end
     }
 
+    func matchesPartialResponse(_ response: HTTPURLResponse) -> Bool {
+        guard response.statusCode == 206,
+              let value = response.value(forHTTPHeaderField: "Content-Range"),
+              let parsed = MediaRangeParsing.parseContentRange(value),
+              parsed.range == self, parsed.total.map({ $0 > end }) ?? true else { return false }
+        // 分块传输允许没有 Content-Length，下载完成后仍需校验实际字节数。
+        guard let size = response.value(forHTTPHeaderField: "Content-Length") else { return true }
+        return Int64(size) == length
+    }
+
     /// Content-Range 响应头值。total 未知时按 RFC 使用 *。
     func contentRangeValue(totalLength: Int64?) -> String {
         if let totalLength {

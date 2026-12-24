@@ -30,6 +30,7 @@ enum CoreTests {
         testLiveLines()
         testRequestErrors()
         try testUpSpaceAuthors()
+        try testIndexRangeResponse()
         testSIDX()
         testLivePackets()
         testMaskData()
@@ -192,6 +193,27 @@ enum CoreTests {
         precondition(RequestError.statusFail(code: -404, message: "视频不存在").localizedDescription.contains("视频不存在"))
         precondition(RequestError.timeout.localizedDescription.contains("超时"))
         precondition(!RequestError.decodeFail(message: "internal").localizedDescription.contains("internal"))
+    }
+
+    static func testIndexRangeResponse() throws {
+        let range = try MediaByteRange(start: 8, end: 51)
+        func accepts(_ status: Int, _ contentRange: String?, length: String? = nil) -> Bool {
+            var headers = [String: String]()
+            headers["Content-Range"] = contentRange
+            headers["Content-Length"] = length
+            let response = HTTPURLResponse(url: URL(string: "https://example.com/index")!,
+                                           statusCode: status, httpVersion: nil, headerFields: headers)!
+            return range.matchesPartialResponse(response)
+        }
+
+        precondition(accepts(206, "bytes 8-51/4096", length: "44"))
+        precondition(accepts(206, "bytes 8-51/*"))
+        precondition(!accepts(200, nil, length: "2097152"))
+        precondition(!accepts(200, "bytes 8-51/4096"))
+        precondition(!accepts(206, nil))
+        precondition(!accepts(206, "bytes 9-52/4096"))
+        precondition(!accepts(206, "bytes 8-51/51"))
+        precondition(!accepts(206, "bytes 8-51/4096", length: "43"))
     }
 
     static func testSIDX() {

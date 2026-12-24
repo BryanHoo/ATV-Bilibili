@@ -216,7 +216,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         let mediaURL = mediaTransportURL(for: info.info) ?? sidxResult?.url
         guard let mediaURL, inits.count == 2, let moovOffset = Int(inits[0]), moovOffset >= 0,
               let moovEnd = Int(inits[1]), moovEnd >= moovOffset, moovEnd < Int.max,
-              let indexRange = Self.indexRange(info.info),
+              let indexRange = info.info.indexByteRange,
               let sidxResult, sidxResult.indexBytes.count == indexRange.length,
               let body = sidxResult.sidx.mediaPlaylist(indexStart: Int(indexRange.start), url: mediaURL)
         else {
@@ -580,17 +580,6 @@ private extension BilibiliVideoResourceLoaderDelegate {
 
     // MARK: - 本地媒体代理
 
-    /// 解析 DASH segment_base.index_range（"start-end"），供信任锚点使用。
-    private static func indexRange(_ media: VideoPlayURLInfo.DashInfo.DashMediaInfo) -> MediaByteRange? {
-        let parts = media.segment_base.index_range.components(separatedBy: "-")
-        guard parts.count == 2,
-              let start = Int64(parts[0].trimmingCharacters(in: .whitespaces)),
-              let end = Int64(parts[1].trimmingCharacters(in: .whitespaces)),
-              let range = try? MediaByteRange(start: start, end: end)
-        else { return nil }
-        return range
-    }
-
     /// 为当前会话已注册的媒体流生成本地 URL；未注册/不可用时返回 nil（调用方回退直连）。
     func mediaTransportURL(for media: VideoPlayURLInfo.DashInfo.DashMediaInfo) -> String? {
         guard transportMode != .direct, proxyAvailable, httpPort > 0 else { return nil }
@@ -874,6 +863,17 @@ enum BVideoUrlUtils {
 }
 
 extension VideoPlayURLInfo.DashInfo.DashMediaInfo {
+    /// 解析 DASH segment_base.index_range（"start-end"），供信任锚点使用。
+    fileprivate var indexByteRange: MediaByteRange? {
+        let parts = segment_base.index_range.components(separatedBy: "-")
+        guard parts.count == 2,
+              let start = Int64(parts[0].trimmingCharacters(in: .whitespaces)),
+              let end = Int64(parts[1].trimmingCharacters(in: .whitespaces)),
+              let range = try? MediaByteRange(start: start, end: end)
+        else { return nil }
+        return range
+    }
+
     var playableURLs: [String] {
         BVideoUrlUtils.sortUrls(base: base_url, backup: backup_url)
     }
@@ -1009,7 +1009,7 @@ actor SidxDownloader {
     }
 
     private func downloadSidx(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, preferredHost: String? = nil) async -> SidxResult? {
-        let range = info.segment_base.index_range
+        guard let range = info.indexByteRange else { return nil }
         var urls = info.playableURLs
         // sidx 只有几 KB，探测到的只是延迟不是吞吐；运行时如果发现当前 host 扛不住实际码率，
         // 由外部指定 preferredHost 时强制优先试这个 host
@@ -1022,13 +1022,18 @@ actor SidxDownloader {
             guard !Task.isCancelled else { return nil }
             let host = URLComponents(string: url)?.host ?? url
             let start = Date()
-            if let res = try? await Self.session.request(url,
-                                                         headers: ["Range": "bytes=\(range)",
-                                                                   "Referer": "https://www.bilibili.com/"])
-                .serializingData().result.get(),
-                !Task.isCancelled,
-                let segment = SidxParseUtil.processIndexData(data: res),
-                !segment.segments.isEmpty
+            // 部分 CDN 忽略 Range 并返回整文件。收到响应头就拒绝，继续尝试备用节点。
+            let request = Self.session.request(url, headers: [
+                "Range": "bytes=\(range.start)-\(range.end)",
+                "Referer": "https://www.bilibili.com/",
+            ]).onHTTPResponse(on: .global(qos: .userInitiated)) { response, finish in
+                finish(range.matchesPartialResponse(response) ? .allow : .cancel)
+            }
+            if let res = try? await request.serializingData().result.get(),
+               res.count == range.length,
+               !Task.isCancelled,
+               let segment = SidxParseUtil.processIndexData(data: res),
+               !segment.segments.isEmpty
             {
                 Logger.info("sidx ok in \(elapsedMs(since: start))ms from \(host)")
                 return SidxResult(sidx: segment, url: url, indexBytes: res)
