@@ -3,6 +3,7 @@
 //  BilibiliLive
 //
 
+import Kingfisher
 import UIKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -15,6 +16,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
         startSession()
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        // 保留磁盘缓存和界面正在使用的图片，释放其余解码缓存。
+        ImageCache.default.clearMemoryCache()
     }
 
     private func startSession() {

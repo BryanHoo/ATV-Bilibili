@@ -18,6 +18,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         Logger.setup()
+        // 以约 340 张 360×202 的解码封面为预算，给视频缓冲和弹幕蒙版留出空间。
+        ImageCache.default.memoryStorage.config.totalCostLimit = 96 * 1024 * 1024
         ImageCache.default.diskStorage.config.sizeLimit = 500 * 1024 * 1024
         AVInfoPanelCollectionViewThumbnailCellHook.start()
         BiliBiliUpnpDMR.shared.start()
