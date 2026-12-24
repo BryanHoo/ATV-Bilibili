@@ -70,14 +70,17 @@ final class LiveDanmuHistoryStore {
 
     // MARK: - Mutations (main thread)
 
-    func append(_ item: LiveDanmuHistoryItem) {
+    func append(_ batch: [LiveDanmuHistoryItem]) {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard keys.insert(item.dedupKey).inserted else { return }
-        items.append(item)
+        let oldCount = items.count
+        for item in batch where keys.insert(item.dedupKey).inserted {
+            items.append(item)
+        }
+        guard items.count > oldCount else { return }
         if trimIfNeeded() {
             onChange.send(.reloaded)
         } else {
-            onChange.send(.appended(items.count - 1..<items.count))
+            onChange.send(.appended(oldCount..<items.count))
         }
         scheduleSave()
     }

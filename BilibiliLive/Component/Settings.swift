@@ -8,6 +8,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import Synchronization
 
 enum FeedDisplayStyle: Codable, CaseIterable {
     case large
@@ -24,6 +25,31 @@ class Defaults {
     private init() {}
 
     @Published(key: "Settings.danmuStatus") var showDanmu = true
+}
+
+// 每批弹幕共用同一份不可变配置，绘制线程不再逐条读取和解码偏好设置。
+struct DanmuStyle {
+    let font = UIFont.systemFont(ofSize: Settings.danmuSize.size)
+    let duration = Settings.danmuDuration
+    let aiLevel = Settings.danmuAILevel
+    let alpha = CGFloat(Settings.danmuAlpha.rawValue)
+    let strokeWidth = CGFloat(Settings.danmuStrokeWidth.rawValue)
+    let strokeColor = UIColor(white: 0.2, alpha: CGFloat(Settings.danmuStrokeAlpha.rawValue))
+
+    private static let cache = Mutex<DanmuStyle?>(nil)
+
+    static var current: DanmuStyle {
+        cache.withLock { cached in
+            if let cached { return cached }
+            let style = DanmuStyle()
+            cached = style
+            return style
+        }
+    }
+
+    static func invalidate() {
+        cache.withLock { $0 = nil }
+    }
 }
 
 enum Settings {
@@ -43,13 +69,13 @@ enum Settings {
     static var danmuArea: DanmuArea
 
     @UserDefaultCodable("Settings.danmuSize", defaultValue: .size_36)
-    static var danmuSize: DanmuSize
+    static var danmuSize: DanmuSize { didSet { DanmuStyle.invalidate() } }
 
     @UserDefaultCodable("Settings.danmuAILevel", defaultValue: 1)
-    static var danmuAILevel: Int32
+    static var danmuAILevel: Int32 { didSet { DanmuStyle.invalidate() } }
 
     @UserDefaultCodable("Settings.danmuDuration", defaultValue: 8)
-    static var danmuDuration: Double
+    static var danmuDuration: Double { didSet { DanmuStyle.invalidate() } }
 
     @UserDefault("Settings.losslessAudio", defaultValue: false)
     static var losslessAudio: Bool
@@ -130,13 +156,13 @@ enum Settings {
     static var enableDanmuRemoveDup: Bool
 
     @UserDefaultCodable("Settings.danmuAlpha", defaultValue: .alpha_10)
-    static var danmuAlpha: DanmuAlpha
+    static var danmuAlpha: DanmuAlpha { didSet { DanmuStyle.invalidate() } }
 
     @UserDefaultCodable("Settings.danmuStrokeWidth", defaultValue: .width_20)
-    static var danmuStrokeWidth: DanmuStrokeWidth
+    static var danmuStrokeWidth: DanmuStrokeWidth { didSet { DanmuStyle.invalidate() } }
 
     @UserDefaultCodable("Settings.danmuStrokeAlpha", defaultValue: .alpha_08)
-    static var danmuStrokeAlpha: DanmuStrokeAlpha
+    static var danmuStrokeAlpha: DanmuStrokeAlpha { didSet { DanmuStyle.invalidate() } }
 
     @UserDefaultCodable("Search.histories", defaultValue: [])
     static var searchHistories: [String]

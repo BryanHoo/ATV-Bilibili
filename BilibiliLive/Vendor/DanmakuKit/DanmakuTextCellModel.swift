@@ -15,7 +15,7 @@ class DanmakuTextCellModel: DanmakuCellModel, Equatable {
 
     var text = ""
     var color: UIColor = .white
-    var font = UIFont.systemFont(ofSize: Settings.danmuSize.size)
+    let style: DanmuStyle
 
     var cellClass: DanmakuCell.Type {
         return DanmakuTextCell.self
@@ -25,7 +25,7 @@ class DanmakuTextCellModel: DanmakuCellModel, Equatable {
 
     var track: UInt?
 
-    var displayTime: Double = Settings.danmuDuration
+    var displayTime: Double
 
     var type: DanmakuCellType = .floating
 
@@ -33,7 +33,7 @@ class DanmakuTextCellModel: DanmakuCellModel, Equatable {
 
     func calculateSize() {
         size = NSString(string: text).boundingRect(with: CGSize(width: CGFloat(Float.infinity
-        ), height: 20), options: [.usesFontLeading, .usesLineFragmentOrigin], attributes: [.font: font], context: nil).size
+        ), height: 20), options: [.usesFontLeading, .usesLineFragmentOrigin], attributes: [.font: style.font], context: nil).size
     }
 
     static func == (lhs: DanmakuTextCellModel, rhs: DanmakuTextCellModel) -> Bool {
@@ -44,13 +44,17 @@ class DanmakuTextCellModel: DanmakuCellModel, Equatable {
         return identifier == cellModel.identifier
     }
 
-    init(str: String) {
+    init(str: String, style: DanmuStyle) {
+        self.style = style
+        displayTime = style.duration
         text = str
         type = .floating
         calculateSize()
     }
 
-    init(dm: Danmu) {
+    init(dm: Danmu, style: DanmuStyle) {
+        self.style = style
+        displayTime = style.duration
         text = dm.isUp ? "up: " + dm.text : dm.text // TODO: UP主弹幕样式
         color = UIColor(hex: dm.color)
 

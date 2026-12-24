@@ -14,15 +14,13 @@ import SwiftyJSON
 final class LiveDanMuProvider: DanmuProviderProtocol {
     let observerPlayerTime = false
     let enableDanmuRemoveDup: Bool
-    let onSendTextModel = PassthroughSubject<DanmakuTextCellModel, Never>()
+    let onSendTextModels = PassthroughSubject<[DanmakuTextCellModel], Never>()
 
     private var websocket: WebSocketRequest?
     private var heartBeatTimer: Timer?
     private let roomID: Int
     private var token = ""
-    private var danmuSet = Set<String>()
-    private var danmuSetClearTimer: Timer?
-    private let brotliDcompressor = BrotliDecompressor()
+    private var parser: LiveDanmuParser?
     var historyStore: LiveDanmuHistoryStore?
 
     init(roomID: Int, removeDup: Bool) {
@@ -38,7 +36,10 @@ final class LiveDanMuProvider: DanmuProviderProtocol {
 
     func start() async throws {
         stop()
+        let parser = LiveDanmuParser(removeDup: enableDanmuRemoveDup)
+        self.parser = parser
         let info = try await WebRequest.requestDanmuServerInfo(roomID: roomID)
+        guard self.parser === parser, !Task.isCancelled else { return }
         guard let server = info.host_list.first else {
             Logger.info("Get room server info Fail")
             return
@@ -49,24 +50,20 @@ final class LiveDanMuProvider: DanmuProviderProtocol {
         afheaders.add(.userAgent(Keys.userAgent))
         afheaders.add(HTTPHeader(name: "Referer", value: Keys.referer))
 
-        // WebSocket 回调指定主队列，两个定时器也在主运行循环注册，串行维护去重集合和心跳。
-        websocket = AF.webSocketRequest(to: "wss://\(server.host):\(server.wss_port)/sub", headers: afheaders).streamMessageEvents(on: .main) { [weak self] event in
-            MainActor.assumeIsolated { self?.handleWebsocketEvent(event: event) }
-        }
-
-        if enableDanmuRemoveDup {
-            danmuSetClearTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) {
-                [weak self] _ in
-                MainActor.assumeIsolated { self?.danmuSet.removeAll(keepingCapacity: true) }
+        // 每次连接独立维护解析和去重状态，重连后旧回调不能写入新场次。
+        websocket = AF.webSocketRequest(to: "wss://\(server.host):\(server.wss_port)/sub", headers: afheaders).streamMessageEvents(on: .main) { [weak self, weak parser] event in
+            MainActor.assumeIsolated {
+                guard let self, let parser, self.parser === parser else { return }
+                self.handleWebsocketEvent(event: event)
             }
         }
     }
 
     func stop() {
+        parser = nil
         websocket?.close(sending: .normalClosure)
+        websocket = nil
         heartBeatTimer?.invalidate()
-        danmuSet.removeAll()
-        danmuSetClearTimer?.invalidate()
         if let historyStore {
             DispatchQueue.main.async { historyStore.saveNow() }
         }
@@ -99,78 +96,83 @@ final class LiveDanMuProvider: DanmuProviderProtocol {
 
 // MARK: Data parse
 
-extension LiveDanMuProvider {
-    private func parseData(data: Data, allowCompression: Bool = true) {
-        // 粘包按声明长度逐个消费。Brotli 解压结果只接受普通包，避免异常嵌套。
-        var bytes = data
-        while let packet = LiveWSHeader.readPacket(from: &bytes) {
-            guard packet.operation == .normal else { continue }
-            switch packet.version {
-            case 0, 1:
-                parseNormalData(data: packet.payload)
-            case 3 where allowCompression:
-                if let decoded = brotliDcompressor.decompressed(compressed: packet.payload) {
-                    parseData(data: decoded, allowCompression: false)
-                }
-            default:
-                continue
-            }
-        }
+// 仅在同一串行队列消费，保证压缩包、普通包和历史记录保持服务端顺序。
+private final class LiveDanmuParser: @unchecked Sendable {
+    let queue = DispatchQueue(label: "live.danmu.parse", qos: .userInitiated)
+    private let brotli = BrotliDecompressor()
+    private let removeDup: Bool
+    private var seen = Set<String>()
+    private var lastReset = ProcessInfo.processInfo.systemUptime
+
+    init(removeDup: Bool) {
+        self.removeDup = removeDup
     }
 
-    private func parseNormalData(data: Data) {
-        guard let dataStr = String(data: data, encoding: .utf8) else {
-            print("decode fail")
-            return
+    func parse(_ data: Data, visible: Bool) -> (history: [LiveDanmuHistoryItem], models: [DanmakuTextCellModel]) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        var history = [LiveDanmuHistoryItem]()
+        var models = [DanmakuTextCellModel]()
+        let now = ProcessInfo.processInfo.systemUptime
+        if removeDup, now - lastReset >= 60 {
+            seen.removeAll(keepingCapacity: true)
+            lastReset = now
         }
-        dataStr.components(separatedBy: CharacterSet.controlCharacters)
-            .map { JSON(parseJSON: $0) }
-            .forEach { json in
-                let cmd = json["cmd"].stringValue
-                switch cmd {
-                case "DANMU_MSG":
-                    recordHistory(LiveDanmuHistoryItem(danmuMsgInfo: json["info"]))
-                    // 隐藏时仍记录直播历史，跳过展示模型创建和文字测量。
-                    if Defaults.shared.showDanmu, let str = json["info"][1].string {
-                        let model = DanmakuTextCellModel(str: str)
-                        sentDanmuModel(model)
+
+        let style = DanmuStyle.current
+        func emit(_ text: String, pinned: Bool = false) {
+            guard visible, !removeDup || seen.insert(text).inserted else { return }
+            let model = DanmakuTextCellModel(str: text, style: style)
+            if pinned {
+                model.type = .top
+                model.displayTime = 60
+            }
+            models.append(model)
+        }
+
+        func consume(_ json: JSON) {
+            // 历史独立于上屏开关和文字去重，同文不同用户也要保留。
+            switch json["cmd"].stringValue {
+            case "DANMU_MSG":
+                guard let item = LiveDanmuHistoryItem(danmuMsgInfo: json["info"]) else { return }
+                history.append(item)
+                emit(item.text)
+            case "DM_INTERACTION":
+                guard visible, let data = json["data"]["data"].string else { return }
+                for combo in JSON(parseJSON: data)["combo"].arrayValue {
+                    if let text = combo["content"].string { emit(text) }
+                }
+            case "SUPER_CHAT_MESSAGE":
+                guard let item = LiveDanmuHistoryItem(superChat: json["data"]) else { return }
+                history.append(item)
+                emit(item.text, pinned: true)
+            default:
+                break
+            }
+        }
+
+        func read(_ data: Data, allowCompression: Bool) {
+            var bytes = data
+            while let packet = LiveWSHeader.readPacket(from: &bytes) {
+                guard packet.operation == .normal else { continue }
+                switch packet.version {
+                case 0, 1:
+                    guard let text = String(data: packet.payload, encoding: .utf8) else { continue }
+                    for part in text.components(separatedBy: .controlCharacters) where !part.isEmpty {
+                        consume(JSON(parseJSON: part))
                     }
-                case "DM_INTERACTION":
-                    guard Defaults.shared.showDanmu, let data = json["data"]["data"].string else { return }
-                    let comboArr = JSON(parseJSON: data)["combo"]
-                    for combo in comboArr.arrayValue {
-                        if let str = combo["content"].string {
-                            let model = DanmakuTextCellModel(str: str)
-                            sentDanmuModel(model)
-                        }
-                    }
-                case "SUPER_CHAT_MESSAGE":
-                    recordHistory(LiveDanmuHistoryItem(superChat: json["data"]))
-                    if Defaults.shared.showDanmu, let str = json["data"]["message"].string {
-                        let model = DanmakuTextCellModel(str: str)
-                        model.type = .top
-                        model.displayTime = 60
-                        sentDanmuModel(model)
+                case 3 where allowCompression:
+                    // 只允许一层 Brotli，避免异常嵌套。
+                    if let decoded = brotli.decompressed(compressed: packet.payload) {
+                        read(decoded, allowCompression: false)
                     }
                 default:
-                    break
+                    continue
                 }
             }
-    }
-
-    private func recordHistory(_ item: LiveDanmuHistoryItem?) {
-        guard let item, let historyStore else { return }
-        historyStore.append(item)
-    }
-
-    private func sentDanmuModel(_ model: DanmakuTextCellModel) {
-        if enableDanmuRemoveDup {
-            if danmuSet.contains(model.text) {
-                return
-            }
-            danmuSet.insert(model.text)
         }
-        onSendTextModel.send(model)
+
+        read(data, allowCompression: true)
+        return (history, models)
     }
 }
 
@@ -186,8 +188,19 @@ extension LiveDanMuProvider {
         case .disconnected:
             Logger.info("websocket disconnected")
         case let .receivedMessage(message):
-            if case let .data(data) = message {
-                parseData(data: data)
+            guard case let .data(data) = message, let parser else { return }
+            let visible = Defaults.shared.showDanmu
+            parser.queue.async { [weak self, weak parser] in
+                guard let parser else { return }
+                let batch = parser.parse(data, visible: visible)
+                guard !batch.history.isEmpty || !batch.models.isEmpty else { return }
+                DispatchQueue.main.async { [weak self, weak parser] in
+                    guard let self, let parser, self.parser === parser else { return }
+                    self.historyStore?.append(batch.history)
+                    if Defaults.shared.showDanmu, !batch.models.isEmpty {
+                        self.onSendTextModels.send(batch.models)
+                    }
+                }
             }
         default:
             Logger.warn(event)

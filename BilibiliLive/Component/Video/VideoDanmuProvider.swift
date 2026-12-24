@@ -40,21 +40,24 @@ class VideoDanmuProvider {
     // Playback time callbacks and asynchronous initial/segment requests can overlap.
     private let stateLock = NSRecursiveLock()
     private var videoGeneration = 0
-    private var cid: Int!
+    private var cid: Int?
     private let enableDanmuFilter: Bool
     private let enableDanmuRemoveDup: Bool
     private var allDanmus = [Danmu]()
     private var playingDanmus = [Danmu]()
 
     let observerPlayerTime: Bool = true
-    let onSendTextModel = PassthroughSubject<DanmakuTextCellModel, Never>()
+    let onSendTextModels = PassthroughSubject<[DanmakuTextCellModel], Never>()
 
     var onShowDanmu: ((DanmakuTextCellModel) -> Void)?
 
     private var upDanmus = [Danmu]()
-    private static let segmentMinCap = 5
-    private var segmentDanmus = [Int: [Danmu]](minimumCapacity: segmentMinCap)
-    private var segmentStatuses = [Int: Any](minimumCapacity: segmentMinCap)
+    private enum Segment {
+        case loading(Task<Void, Never>?)
+        case ready([Danmu])
+    }
+
+    private var segments = [Int: Segment]()
 
     private var lastTime: TimeInterval = 0
     private var lastSegmentIdx: Int = 0
@@ -76,18 +79,27 @@ class VideoDanmuProvider {
 
     func prepareVideo(cid id: Int, startPos: Int) {
         stateLock.withLock {
-            videoGeneration += 1
+            stop()
             cid = id
             upDanmus.removeAll()
-            segmentDanmus.removeAll(keepingCapacity: true)
-            segmentStatuses.removeAll(keepingCapacity: true)
             lastTime = 0
             lastSegmentIdx = 0
             upDanmuIdx = 0
             danmuIdx = 0
-            // Reserve before the loading task starts so early time callbacks do
-            // not send a duplicate request for the initial segment.
-            segmentStatuses[getSegmentIdx(time: TimeInterval(startPos))] = true
+            // 首段任务由播放器持有，先占位，避免时间回调重复发起请求。
+            segments[getSegmentIdx(time: TimeInterval(startPos))] = .loading(nil)
+        }
+    }
+
+    func stop() {
+        stateLock.withLock {
+            // 后续分段由独立任务加载，卸载时取消并拒绝旧会话的迟到结果。
+            videoGeneration += 1
+            cid = nil
+            for case let .loading(task) in segments.values {
+                task?.cancel()
+            }
+            segments.removeAll(keepingCapacity: true)
         }
     }
 
@@ -99,12 +111,17 @@ class VideoDanmuProvider {
         await list
     }
 
-    func fetchDanmuView() async {
-        let context = stateLock.withLock { (cid: cid!, generation: videoGeneration) }
+    private var requestContext: (cid: Int, generation: Int)? {
+        stateLock.withLock { cid.map { ($0, videoGeneration) } }
+    }
+
+    private func fetchDanmuView() async {
+        guard let context = requestContext, !Task.isCancelled else { return }
         var reply: DmWebViewReply
         do {
             reply = try await WebRequest.requestDanmuWebView(cid: context.cid)
         } catch let err {
+            guard !Task.isCancelled else { return }
             Logger.warn("[dm] cid:\(context.cid) requestDanmuWebView error: \(err)")
             return
         }
@@ -121,16 +138,17 @@ class VideoDanmuProvider {
         Logger.debug("[dm] cid:\(context.cid) up danmu cnt: \(dms.count)")
     }
 
-    func fetchDanmuList(_ idx: Int) async {
-        let context = stateLock.withLock { (cid: cid!, generation: videoGeneration) }
+    private func fetchDanmuList(_ idx: Int) async {
+        guard let context = requestContext, !Task.isCancelled else { return }
         var reply: DmSegMobileReply
         do {
             reply = try await WebRequest.requestDanmuList(cid: context.cid, segmentIdx: idx)
         } catch let err {
             stateLock.withLock {
                 guard videoGeneration == context.generation else { return }
-                segmentStatuses[idx] = nil // 等待下次重试
+                segments[idx] = nil // 等待下次重试
             }
+            guard !Task.isCancelled else { return }
             Logger.warn("[dm] cid:\(context.cid) sidx:\(idx) requestDanmuList error: \(err)")
             return
         }
@@ -154,7 +172,7 @@ class VideoDanmuProvider {
         models.sort { $0.time < $1.time }
         stateLock.withLock {
             guard !Task.isCancelled, videoGeneration == context.generation else { return }
-            segmentDanmus[idx] = models
+            segments[idx] = .ready(models)
         }
 
         Logger.debug("[dm] cid:\(context.cid) sidx:\(idx) danmu cnt: \(dms.count)")
@@ -163,26 +181,25 @@ class VideoDanmuProvider {
     private let advancedDuration = 30 // 提前x秒加载下段弹幕
     private func fetchMoreDanmuInBackground(time: TimeInterval) {
         func fetchDanmuInBackground(_ idx: Int) {
-            segmentStatuses[idx] = true
-            Task.detached {
+            segments[idx] = .loading(Task.detached {
                 await self.fetchDanmuList(idx)
-            }
+            })
             Logger.debug("[dm] cid:\(cid!) time:\(Int(time)) fetching sidx:\(idx)")
         }
 
         let sidx = getSegmentIdx(time: time)
 
-        if segmentStatuses[sidx].isNil() {
+        if segments[sidx] == nil {
             fetchDanmuInBackground(sidx)
         }
 
-        if sidx > 1, segmentStatuses[sidx - 1].isNil(),
+        if sidx > 1, segments[sidx - 1] == nil,
            Int(time) % segmentDuration < advancedDuration
         {
             fetchDanmuInBackground(sidx - 1)
         }
 
-        if segmentStatuses[sidx + 1].isNil(),
+        if segments[sidx + 1] == nil,
            segmentDuration - Int(time) % segmentDuration < advancedDuration
         {
             fetchDanmuInBackground(sidx + 1)
@@ -196,7 +213,7 @@ class VideoDanmuProvider {
 
         fetchMoreDanmuInBackground(time: time)
         let sidx = getSegmentIdx(time: time)
-        guard let dms = segmentDanmus[sidx] else { return }
+        guard case let .ready(dms) = segments[sidx] else { return }
 
         let diff = time - lastTime
         if diff > 5 || diff < 0 {
@@ -208,24 +225,27 @@ class VideoDanmuProvider {
         lastTime = time
         lastSegmentIdx = sidx
 
+        let style = DanmuStyle.current
+        var batch = [DanmakuTextCellModel]()
         while upDanmuIdx < upDanmus.count {
             let dm = upDanmus[upDanmuIdx]
             guard dm.time < time else { break }
             upDanmuIdx += 1
-            let model = DanmakuTextCellModel(dm: dm)
+            let model = DanmakuTextCellModel(dm: dm, style: style)
             onShowDanmu?(model)
-            onSendTextModel.send(model)
+            batch.append(model)
         }
 
         while danmuIdx < dms.count {
             let dm = dms[danmuIdx]
             guard dm.time < time else { break }
             danmuIdx += 1
-            if dm.aiLevel < Settings.danmuAILevel { continue }
-            let model = DanmakuTextCellModel(dm: dm)
+            if dm.aiLevel < style.aiLevel { continue }
+            let model = DanmakuTextCellModel(dm: dm, style: style)
             onShowDanmu?(model)
-            onSendTextModel.send(model)
+            batch.append(model)
         }
+        if !batch.isEmpty { onSendTextModels.send(batch) }
     }
 }
 

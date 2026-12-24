@@ -11,8 +11,9 @@ import UIKit
 
 protocol DanmuProviderProtocol {
     var observerPlayerTime: Bool { get }
-    @MainActor var onSendTextModel: PassthroughSubject<DanmakuTextCellModel, Never> { get }
+    @MainActor var onSendTextModels: PassthroughSubject<[DanmakuTextCellModel], Never> { get }
     func playerTimeChange(time: TimeInterval)
+    @MainActor func stop()
 }
 
 class DanmuViewPlugin: NSObject {
@@ -22,10 +23,12 @@ class DanmuViewPlugin: NSObject {
         danmuProvider = provider
         super.init()
         danMuView.isHidden = !Defaults.shared.showDanmu
-        provider.onSendTextModel
+        provider.onSendTextModels
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
-                self?.shoot($0)
+                for model in $0 {
+                    self?.shoot(model)
+                }
             }.store(in: &cancellable)
 
         Defaults.shared.$showDanmu
@@ -101,6 +104,7 @@ extension DanmuViewPlugin: CommonPlayerPlugin {
     func playerWillCleanUp(playerVC: AVPlayerViewController) {
         // 切画质也会替换 AVPlayer，只有卸载插件时才移除共用浮层中的弹幕视图。
         cancellable.removeAll()
+        MainActor.callSafely { [danmuProvider] in danmuProvider.stop() }
         danMuView.stop()
         danMuView.removeFromSuperview()
     }

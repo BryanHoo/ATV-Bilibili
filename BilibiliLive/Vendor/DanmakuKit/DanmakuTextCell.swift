@@ -24,19 +24,19 @@ class DanmakuTextCell: DanmakuCell {
     override func displaying(_ context: CGContext, _ size: CGSize, _ isCancelled: Bool) {
         guard let model = model as? DanmakuTextCellModel else { return }
         let text = NSString(string: model.text)
-        context.setAlpha(CGFloat(Settings.danmuAlpha.rawValue))
-        context.setLineWidth(CGFloat(Settings.danmuStrokeWidth.rawValue))
+        context.setAlpha(model.style.alpha)
+        context.setLineWidth(model.style.strokeWidth)
         context.setLineJoin(.round)
         context.saveGState()
         context.setTextDrawingMode(.stroke)
 
-        let strokeColor = UIColor(red: 0.2, green: 0.2, blue: 0.2, alpha: CGFloat(Settings.danmuStrokeAlpha.rawValue))
-        let attributes: [NSAttributedString.Key: Any] = [.font: model.font, .foregroundColor: strokeColor]
+        let strokeColor = model.style.strokeColor
+        let attributes: [NSAttributedString.Key: Any] = [.font: model.style.font, .foregroundColor: strokeColor]
         context.setStrokeColor(strokeColor.cgColor)
         text.draw(at: .zero, withAttributes: attributes)
         context.restoreGState()
 
-        let attributes1: [NSAttributedString.Key: Any] = [.font: model.font, .foregroundColor: model.color]
+        let attributes1: [NSAttributedString.Key: Any] = [.font: model.style.font, .foregroundColor: model.color]
         context.setTextDrawingMode(.fill)
         context.setStrokeColor(UIColor.white.cgColor)
         text.draw(at: .zero, withAttributes: attributes1)
