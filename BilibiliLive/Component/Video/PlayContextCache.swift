@@ -54,12 +54,12 @@ actor PlayContextCache {
     private var inFlightTasks = [PlayContextEntryKey: InFlightEntry]()
     private var accessOrder = [PlayContextEntryKey]()
 
-    func preload(playInfo: PlayInfo, mode: PlayContextMode) async {
-        _ = try? await context(for: playInfo, mode: mode)
+    func preload(resolved playInfo: PlayInfo, mode: PlayContextMode) async {
+        _ = try? await context(forResolved: playInfo, mode: mode)
     }
 
-    func context(for playInfo: PlayInfo, mode: PlayContextMode) async throws -> PlayContextSnapshot {
-        let resolvedPlayInfo = try await PlayInfoResolver.resolve(playInfo)
+    func context(forResolved resolvedPlayInfo: PlayInfo, mode: PlayContextMode) async throws -> PlayContextSnapshot {
+        try Task.checkCancellation()
         let entryKey = PlayContextEntryKey(contextKey: resolvedPlayInfo.contextKey, mode: mode)
 
         if var cached = entries[entryKey] {

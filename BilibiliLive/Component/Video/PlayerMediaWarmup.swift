@@ -69,21 +69,17 @@ actor PlayerMediaWarmupManager {
     private var prepared = [String: PreparedPlayerMedia]()
     private var inFlight = [String: InFlightEntry]()
     private var accessOrder = [String]()
-    private var cancellationGeneration = 0
 
     init(playContextCache: PlayContextCache) {
         self.playContextCache = playContextCache
     }
 
-    func preload(playInfo: PlayInfo) async {
-        _ = try? await preparedMedia(for: playInfo)
+    func preload(resolved playInfo: PlayInfo) async {
+        _ = try? await preparedMedia(forResolved: playInfo)
     }
 
-    func preparedMedia(for playInfo: PlayInfo) async throws -> PreparedPlayerMedia {
-        let generation = cancellationGeneration
-        let resolvedPlayInfo = try await PlayInfoResolver.resolve(playInfo)
+    func preparedMedia(forResolved resolvedPlayInfo: PlayInfo) async throws -> PreparedPlayerMedia {
         try Task.checkCancellation()
-        guard cancellationGeneration == generation else { throw CancellationError() }
         // 传输模式纳入缓存身份：直连与代理资源不得复用。创建任务时固定快照，
         // 开关只影响新建会话，已准备的旧模式资产保持原生命周期。
         let transportSnapshot: MediaTransportMode = Settings.multiCDNEnabled ? .accelerated : .direct
@@ -99,7 +95,7 @@ actor PlayerMediaWarmupManager {
         let token = UUID()
         let task = Task<PreparedPlayerMedia, Error> {
             try Task.checkCancellation()
-            let snapshot = try await playContextCache.context(for: resolvedPlayInfo, mode: .regular)
+            let snapshot = try await playContextCache.context(forResolved: resolvedPlayInfo, mode: .regular)
             try Task.checkCancellation()
             return try await PlayerMediaFactory.prepare(
                 aid: resolvedPlayInfo.aid,
@@ -138,7 +134,6 @@ actor PlayerMediaWarmupManager {
     }
 
     func cancelAll() {
-        cancellationGeneration += 1
         inFlight.values.forEach { $0.task.cancel() }
         inFlight.removeAll()
         prepared.removeAll()

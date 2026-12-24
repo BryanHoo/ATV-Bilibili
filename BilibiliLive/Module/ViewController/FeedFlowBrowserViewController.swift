@@ -518,13 +518,14 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         await playContextCache.trim(keeping: warmupInfos)
         for info in warmupInfos {
             guard !Task.isCancelled else { return }
+            guard let resolved = try? await PlayInfoResolver.resolve(info) else { continue }
             if info != item.playInfo {
-                await playContextCache.preload(playInfo: info, mode: .preview)
+                await playContextCache.preload(resolved: resolved, mode: .preview)
                 guard !Task.isCancelled else { return }
             }
-            await playContextCache.preload(playInfo: info, mode: .regular)
+            await playContextCache.preload(resolved: resolved, mode: .regular)
             guard !Task.isCancelled else { return }
-            await mediaWarmupManager.preload(playInfo: info)
+            await mediaWarmupManager.preload(resolved: resolved)
         }
     }
 

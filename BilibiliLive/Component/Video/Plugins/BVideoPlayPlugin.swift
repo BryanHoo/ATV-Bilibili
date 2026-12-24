@@ -514,7 +514,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
            forceTransport == nil,
            let mediaWarmupManager
         {
-            let prepared = try await mediaWarmupManager.preparedMedia(for: playInfo)
+            let prepared = try await mediaWarmupManager.preparedMedia(forResolved: playInfo)
             transportMode = prepared.delegate.effectiveTransportMode
             return prepared
         }

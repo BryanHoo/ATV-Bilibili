@@ -173,7 +173,7 @@ class VideoPlayerViewModel {
         assert(playInfo.isCidVaild)
         let existingVideoDetail = videoDetail?.View.aid == playInfo.aid ? videoDetail : nil
         if !playInfo.isBangumi, let playContextCache {
-            let cached = try await playContextCache.context(for: playInfo, mode: playContextMode)
+            let cached = try await playContextCache.context(forResolved: playInfo, mode: playContextMode)
             let resolvedDetail = cached.detail ?? existingVideoDetail
 
             var detail = PlayerDetailData(aid: playInfo.aid,
@@ -299,15 +299,19 @@ class VideoPlayerViewModel {
         let priority = [current,
                         sequenceProvider.peekNext(),
                         sequenceProvider.peekPrevious()].compactMap { $0 }.uniqued()
+        // 先预取轻量上下文，再为同一批已解析的分集准备媒体，避免重复查询 CID 和番剧信息。
+        var resolvedPriority = [PlayInfo]()
         for info in priority {
             guard !Task.isCancelled else { return }
-            await playContextCache.preload(playInfo: info, mode: .regular)
+            guard let resolved = try? await PlayInfoResolver.resolve(info) else { continue }
+            resolvedPriority.append(resolved)
+            await playContextCache.preload(resolved: resolved, mode: .regular)
         }
         guard !Task.isCancelled else { return }
-        await playContextCache.trim(keeping: priority)
-        for info in priority {
+        await playContextCache.trim(keeping: resolvedPriority)
+        for info in resolvedPriority {
             guard !Task.isCancelled else { return }
-            await mediaWarmupManager?.preload(playInfo: info)
+            await mediaWarmupManager?.preload(resolved: info)
         }
     }
 
