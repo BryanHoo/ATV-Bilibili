@@ -240,8 +240,7 @@ public extension DanmakuView {
             guard !bottomTracks.isEmpty else { return }
         }
 
-        guard let cell = obtainCell(with: danmaku) else { return }
-
+        // 满轨时直接丢弃消息，避免取走复用池中的单元格或创建无用视图。
         let shootTrack: DanmakuTrack
         if isOverlap {
             shootTrack = findLeastNumberDanmakuTrack(for: danmaku)
@@ -253,6 +252,7 @@ public extension DanmakuView {
             shootTrack = t
         }
 
+        guard let cell = obtainCell(with: danmaku) else { return }
         if cell.superview == nil {
             addSubview(cell)
         }
@@ -386,8 +386,6 @@ public extension DanmakuView {
             guard enableBottomDanmaku else { return }
             guard !bottomTracks.isEmpty else { return }
         }
-        guard let cell = obtainCell(with: danmaku) else { return }
-
         let syncTrack: DanmakuTrack
         if isOverlap {
             syncTrack = findLeastNumberDanmakuTrack(for: danmaku)
@@ -399,6 +397,7 @@ public extension DanmakuView {
             syncTrack = t
         }
 
+        guard let cell = obtainCell(with: danmaku) else { return }
         if cell.superview == nil {
             addSubview(cell)
         }

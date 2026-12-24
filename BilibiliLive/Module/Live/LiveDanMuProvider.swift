@@ -130,12 +130,13 @@ extension LiveDanMuProvider {
                 switch cmd {
                 case "DANMU_MSG":
                     recordHistory(LiveDanmuHistoryItem(danmuMsgInfo: json["info"]))
-                    if let str = json["info"][1].string {
+                    // 隐藏时仍记录直播历史，跳过展示模型创建和文字测量。
+                    if Defaults.shared.showDanmu, let str = json["info"][1].string {
                         let model = DanmakuTextCellModel(str: str)
                         sentDanmuModel(model)
                     }
                 case "DM_INTERACTION":
-                    guard let data = json["data"]["data"].string else { return }
+                    guard Defaults.shared.showDanmu, let data = json["data"]["data"].string else { return }
                     let comboArr = JSON(parseJSON: data)["combo"]
                     for combo in comboArr.arrayValue {
                         if let str = combo["content"].string {
@@ -145,7 +146,7 @@ extension LiveDanMuProvider {
                     }
                 case "SUPER_CHAT_MESSAGE":
                     recordHistory(LiveDanmuHistoryItem(superChat: json["data"]))
-                    if let str = json["data"]["message"].string {
+                    if Defaults.shared.showDanmu, let str = json["data"]["message"].string {
                         let model = DanmakuTextCellModel(str: str)
                         model.type = .top
                         model.displayTime = 60

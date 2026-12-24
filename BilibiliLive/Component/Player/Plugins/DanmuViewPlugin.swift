@@ -21,6 +21,7 @@ class DanmuViewPlugin: NSObject {
     @MainActor init(provider: DanmuProviderProtocol) {
         danmuProvider = provider
         super.init()
+        danMuView.isHidden = !Defaults.shared.showDanmu
         provider.onSendTextModel
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in
@@ -29,9 +30,10 @@ class DanmuViewPlugin: NSObject {
 
         Defaults.shared.$showDanmu
             .receive(on: DispatchQueue.main)
-            .sink {
-                [weak self] in
-                self?.danMuView.isHidden = !$0
+            .sink { [weak self] visible in
+                self?.danMuView.isHidden = !visible
+                // 清掉正在播放或暂停的弹幕，重新开启时只显示新内容。
+                if !visible { self?.danMuView.clean() }
             }.store(in: &cancellable)
     }
 
@@ -43,6 +45,7 @@ class DanmuViewPlugin: NSObject {
     private var cancellable = Set<AnyCancellable>()
 
     private func shoot(_ model: DanmakuCellModel) {
+        guard !danMuView.isHidden else { return }
         // 当显示区域小于1时,将底部弹幕转为浮动弹幕
         if danMuView.displayArea < 1, model.type == .bottom {
             if let shootModel = model as? DanmakuTextCellModel {
@@ -93,6 +96,13 @@ extension DanmuViewPlugin: CommonPlayerPlugin {
             let seconds = time.seconds
             danmuProvider.playerTimeChange(time: seconds)
         }
+    }
+
+    func playerWillCleanUp(playerVC: AVPlayerViewController) {
+        // 切画质也会替换 AVPlayer，只有卸载插件时才移除共用浮层中的弹幕视图。
+        cancellable.removeAll()
+        danMuView.stop()
+        danMuView.removeFromSuperview()
     }
 
     func playerDidCleanUp(player: AVPlayer) {
