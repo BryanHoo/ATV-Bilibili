@@ -10,7 +10,8 @@ import Kingfisher
 import MediaPlayer
 
 enum AVPlayerMetaUtils {
-    static func setPlayerInfo(title: String?, subTitle: String?, desp: String?, pic: URL?, player: AVPlayer) async {
+    static func setPlayerInfo(title: String?, subTitle: String?, desp: String?, pic: URL?, player: AVPlayer, item: AVPlayerItem) async {
+        guard !Task.isCancelled else { return }
         let desp = desp?.components(separatedBy: "\n").joined(separator: " ")
         let mapping: [AVMetadataIdentifier: Any?] = [
             .commonIdentifierTitle: title,
@@ -19,9 +20,11 @@ enum AVPlayerMetaUtils {
         ]
         var metas = mapping.compactMap { createMetadataItem(for: $0, value: $1) }
 
-        MainActor.callSafely {
-            player.currentItem?.externalMetadata = metas
-        }
+        guard await MainActor.run(body: { [metas] in
+            guard !Task.isCancelled, player.currentItem === item else { return false }
+            item.externalMetadata = metas
+            return true
+        }) else { return }
 
         var nowPlayingInfo: [String: Any] = [
             MPMediaItemPropertyTitle: title ?? "",
@@ -36,19 +39,21 @@ enum AVPlayerMetaUtils {
                    .processor(DownsamplingImageProcessor(size: CGSize(width: 640, height: 360))),
                ]
            ),
+           !Task.isCancelled,
            let data = resource.image.pngData(),
-           let item = createMetadataItem(for: .commonIdentifierArtwork, value: data)
+           let artworkItem = createMetadataItem(for: .commonIdentifierArtwork, value: data)
         {
-            metas.append(item)
-            MainActor.callSafely {
-                player.currentItem?.externalMetadata = metas
-            }
+            metas.append(artworkItem)
 
             let artwork = MPMediaItemArtwork(boundsSize: resource.image.size) { _ in resource.image }
             nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
         }
 
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
+        await MainActor.run { [metas, nowPlayingInfo] in
+            guard !Task.isCancelled, player.currentItem === item else { return }
+            if nowPlayingInfo[MPMediaItemPropertyArtwork] != nil { item.externalMetadata = metas }
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
+        }
     }
 
     static func createMetadataItem(for identifier: AVMetadataIdentifier, value: Any?) -> AVMetadataItem? {

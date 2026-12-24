@@ -1196,12 +1196,6 @@ struct PlayerInfo: Codable {
         let to: TimeInterval
         let content: String
         let imgUrl: URL?
-
-        var imageData: Data?
-
-        enum CodingKeys: String, CodingKey {
-            case type, from, to, content, imgUrl
-        }
     }
 
     struct MaskInfo: Codable {
