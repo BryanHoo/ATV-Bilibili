@@ -28,7 +28,15 @@ class MaskViewPugin: NSObject, CommonPlayerPlugin {
         let timePerFrame = CMTime(value: 1, timescale: CMTimeScale(maskProvider.preferFPS()))
         observer = player.addPeriodicTimeObserver(forInterval: timePerFrame, queue: .main) {
             [weak self] time in
-            guard let self, let maskView, !maskView.isHidden else { return }
+            guard let self, let maskView else { return }
+            guard !maskView.isHidden else {
+                // 关闭弹幕后停止文件蒙版预解码，保留 Vision 的视频输出绑定。
+                if let provider = maskProvider as? BMaskProvider {
+                    provider.reset()
+                    if maskView.layer.mask != nil { maskView.layer.mask = nil }
+                }
+                return
+            }
             maskProvider.getMask(for: time, frame: maskView.frame) {
                 [weak maskView] maskLayer in
                 maskView?.layer.mask = maskLayer

@@ -274,10 +274,21 @@ enum CoreTests {
         file[15] = 2
         file[31] = 48
         file[47] = 50
-        precondition(MaskData.segmentRanges(in: file) == [48..<50, 50..<52])
+        precondition(MaskData(file)?.ranges == [48..<50, 50..<52])
+        precondition(MaskData(file)?.segmentIndices(for: 50..<100) == 0..<2)
+        file[39] = 100
+        let index = MaskData(file)!
+        precondition(index.segmentIndices(for: 0..<100) == 0..<1)
+        precondition(index.segmentIndices(for: 99..<101) == 0..<2)
+        precondition(index.segmentIndices(for: 100..<110) == 1..<2)
+        precondition(index.segmentIndices(for: 150..<200) == 1..<2)
+        precondition(index.segmentIndices(for: 80..<80).isEmpty)
+        file[23] = 101
+        precondition(MaskData(file) == nil)
+        file[23] = 0
         file[47] = 48
-        precondition(MaskData.segmentRanges(in: file) == nil)
-        precondition(MaskData.segmentRanges(in: file.prefix(16)) == nil)
+        precondition(MaskData(file) == nil)
+        precondition(MaskData(file.prefix(16)) == nil)
         var frame = Data(repeating: 0, count: 13)
         frame[3] = 1
         frame[11] = 99
