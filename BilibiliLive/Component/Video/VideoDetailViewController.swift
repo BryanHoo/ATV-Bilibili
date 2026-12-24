@@ -174,6 +174,8 @@ class VideoDetailViewController: UIViewController {
         focusGuide.preferredFocusEnvironments = [dislikeButton]
 
         replysCollectionView.publisher(for: \.contentSize).sink { [weak self] newSize in
+            // 隐藏或清空时 contentSize 会归零。保留有效高度，否则组合布局无法重新计算首行。
+            guard newSize.height > 0 else { return }
             self?.repliesCollectionViewHeightConstraints.constant = newSize.height
             self?.view.setNeedsLayout()
         }.store(in: &subscriptions)
@@ -463,10 +465,11 @@ class VideoDetailViewController: UIViewController {
             }
         }
 
-        WebRequest.requestReplys(aid: aid) { [weak self] replys in
-            self?.replys = replys
-            self?.replysCollectionView.superview?.isHidden = replys.replies?.isEmpty ?? true
-            self?.replysCollectionView.reloadData()
+        WebRequest.requestReplys(aid: aid) { [weak self, aid] replys in
+            guard let self, self.aid == aid else { return }
+            self.replys = replys
+            self.replysCollectionView.superview?.isHidden = replys.replies?.isEmpty ?? true
+            self.replysCollectionView.reloadData()
         }
 
         WebRequest.requestLikeStatus(aid: aid) { [weak self] isLiked in
