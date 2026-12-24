@@ -28,6 +28,10 @@ open class DanmakuCell: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func cancelDisplay() {
+        (layer as? DanmakuAsyncLayer)?.cancelDisplay()
+    }
+
     open func willDisplay() {}
 
     open func displaying(_ context: CGContext, _ size: CGSize, _ isCancelled: Bool) {}
@@ -37,7 +41,7 @@ open class DanmakuCell: UIView {
     public var displayAsync = true {
         didSet {
             guard let layer = layer as? DanmakuAsyncLayer else { return }
-            layer.displayAsync = oldValue
+            layer.displayAsync = displayAsync
         }
     }
 }

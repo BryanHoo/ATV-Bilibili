@@ -9,61 +9,6 @@
 
 import Foundation
 
-// MARK: - 全局并发预算（只管理资源数量，不持有 CDN 排名）
-
-/// 所有活动媒体会话共享的总并发预算。
-/// 只计数在途子请求数量，不记录任何 CDN 吞吐状态。
-/// 许可与释放通过 BudgetPermit token 一一绑定：一次获取最多释放一次，
-/// 未持许可的请求不得发送，避免绕过上限或重复释放破坏计数。
-actor MediaDownloadBudget {
-    static let shared = MediaDownloadBudget()
-
-    /// 同时进行的全局请求上限（内部参数，实测调整）。
-    private let globalMax = 12
-    /// 同 host 上限（内部参数，实测调整）。
-    private let perHostMax = 4
-
-    /// 已发出的有效许可集合；释放时必须持有对应 token，否则忽略。
-    private var outstanding = Set<BudgetPermit>()
-    private var perHostActive = [String: Int]()
-
-    /// 立即尝试获取许可；无槽位时返回 nil（由调用方有界等待后重试）。
-    func tryAcquireNow(host: String) -> BudgetPermit? {
-        guard outstanding.count < globalMax,
-              (perHostActive[host] ?? 0) < perHostMax
-        else { return nil }
-        let permit = BudgetPermit(host: host)
-        outstanding.insert(permit)
-        perHostActive[host, default: 0] += 1
-        return permit
-    }
-
-    /// 释放许可。同一 token 只生效一次；未知 token 直接忽略。
-    func release(_ permit: BudgetPermit) {
-        guard outstanding.remove(permit) != nil else { return }
-        let host = permit.host
-        if let current = perHostActive[host] {
-            if current <= 1 {
-                perHostActive[host] = nil
-            } else {
-                perHostActive[host] = current - 1
-            }
-        }
-    }
-}
-
-/// 并发预算许可 token。一次获取、最多释放一次，不可伪造（仅预算 actor 可创建）。
-struct BudgetPermit: Hashable, Sendable {
-    /// 内部记账用的 host（URL host 小写形式）。
-    let host: String
-    private let id: UUID
-    /// 仅 MediaDownloadBudget 可创建。
-    fileprivate init(host: String) {
-        self.host = host
-        id = UUID()
-    }
-}
-
 // MARK: - CDN 健康模型（当前媒体流内有效）
 
 enum CDNErrorCategory: Sendable {
@@ -952,22 +897,17 @@ actor MediaRangeDownloader {
         try Task.checkCancellation()
         // 全局预算：许可 token 一一绑定，defer 恰好释放一次。
         // 有界等待超时直接抛 budgetExhausted，绝不无许可发送。
-        let permit: BudgetPermit
-        if let acquired = await MediaDownloadBudget.shared.tryAcquireNow(host: host) {
-            permit = acquired
-        } else {
-            permit = try await waitForBudget(host: host)
-        }
+        let permit = try await MediaDownloadBudget.shared.acquire(host: host)
         // 诊断用实际在途 host 计数（与累计统计区分），退出时配对扣减
         activeHostCounts[host, default: 0] += 1
         defer {
             if let current = self.activeHostCounts[host] {
                 self.activeHostCounts[host] = current > 1 ? current - 1 : nil
             }
-            let permit = permit
             Task { await MediaDownloadBudget.shared.release(permit) }
         }
 
+        try Task.checkCancellation()
         let session = ensureSession()
         var request = URLRequest(url: URL(string: urlString)!)
         request.httpMethod = "GET"
@@ -1094,23 +1034,6 @@ actor MediaRangeDownloader {
             throw BodyReadError(reason: .cancelled, partialBytes: Int64(data.count))
         }
         return data
-    }
-
-    /// 有界等待预算许可。超时不再无许可通行，而是抛 budgetExhausted，
-    /// 由上层按失败传播（播放器级恢复做有预算的降级），并保持 release 配对。
-    private func waitForBudget(host: String) async throws -> BudgetPermit {
-        // 有界等待：最多 10s，每 50ms 重试一次，可取消
-        let deadline = Date().addingTimeInterval(10)
-        while true {
-            try Task.checkCancellation()
-            if let permit = await MediaDownloadBudget.shared.tryAcquireNow(host: host) {
-                return permit
-            }
-            if Date() > deadline {
-                throw MediaRangeError.budgetExhausted
-            }
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
     }
 
     private func ensureSession() -> URLSession {

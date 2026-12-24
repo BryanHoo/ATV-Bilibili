@@ -21,6 +21,7 @@ private final class TestVault: AccountVault {
 @main
 enum CoreTests {
     static func main() async throws {
+        try await testDownloadBudget()
         await testVideoSequence()
         try testAccounts()
         precondition([3, 1, 3, 2].uniqued() == [3, 1, 2])
@@ -44,6 +45,42 @@ enum CoreTests {
             }
         }
         print("账号迁移、登出恢复、列表去重、播放序列、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+    }
+
+    static func testDownloadBudget() async throws {
+        let budget = MediaDownloadBudget()
+        var permits = [BudgetPermit]()
+        for host in ["a", "b", "c"] {
+            for _ in 0..<4 {
+                try permits.append(await budget.acquire(host: host))
+            }
+            let extra = await budget.tryAcquireNow(host: host)
+            precondition(extra == nil)
+        }
+        let extra = await budget.tryAcquireNow(host: "d")
+        precondition(extra == nil)
+
+        // a 仍满载时，b 释放的名额应交给 d；重复释放不能再腾出名额。
+        let blocked = Task { try await budget.acquire(host: "a") }
+        let eligible = Task { try await budget.acquire(host: "d") }
+        await budget.release(permits[4])
+        let granted = try await eligible.value
+        await budget.release(permits[4])
+        let duplicate = await budget.tryAcquireNow(host: "d")
+        precondition(duplicate == nil)
+        blocked.cancel()
+        do {
+            _ = try await blocked.value
+            preconditionFailure("取消的下载不能获得许可")
+        } catch is CancellationError {}
+        await budget.release(granted)
+        for permit in permits {
+            await budget.release(permit)
+        }
+        for _ in 0..<4 {
+            let permit = await budget.tryAcquireNow(host: "a")
+            precondition(permit != nil)
+        }
     }
 
     @MainActor

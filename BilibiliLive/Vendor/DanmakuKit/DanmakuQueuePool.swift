@@ -20,7 +20,7 @@ class DanmakuQueuePool {
         self.name = name
         self.queueCount = queueCount
         for _ in 0..<queueCount {
-            let queue = DispatchQueue(label: name, qos: qos, attributes: [], autoreleaseFrequency: .inherit, target: nil)
+            let queue = DispatchQueue(label: name, qos: qos, attributes: [], autoreleaseFrequency: .workItem, target: nil)
             queues.append(queue)
         }
     }

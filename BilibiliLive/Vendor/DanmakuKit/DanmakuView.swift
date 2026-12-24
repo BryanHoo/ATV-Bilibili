@@ -602,18 +602,19 @@ private extension DanmakuView {
     }
 
     func cellPlayingStop(_ cell: DanmakuCell) {
-        guard enableCellReusable, let cls = cell.model?.cellClass else {
+        let cls = cell.model?.cellClass
+        if enableCellReusable { delegate?.danmakuView(self, didEndDisplaying: cell) }
+        cell.cancelDisplay()
+        guard enableCellReusable, let cls else {
             cell.removeFromSuperview()
             return
         }
-        delegate?.danmakuView(self, didEndDisplaying: cell)
         let key = ObjectIdentifier(cls)
         // 每类只留一轮铺满屏幕所需的空闲单元，避免高峰后持续保有大量离屏图层。
         guard (danmakuPool[key]?.count ?? 0) < floatingTracks.count else {
             cell.removeFromSuperview()
             return
         }
-        cell.layer.contents = nil
         danmakuPool[key, default: []].append(cell)
     }
 

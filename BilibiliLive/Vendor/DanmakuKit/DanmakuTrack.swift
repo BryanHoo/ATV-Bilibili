@@ -161,6 +161,7 @@ class DanmakuFloatingTrack: NSObject, DanmakuTrack, CAAnimationDelegate {
 
     func stop() {
         for cell in cells {
+            cell.cancelDisplay()
             cell.removeFromSuperview()
             cell.layer.removeAllAnimations()
         }
@@ -308,6 +309,7 @@ class DanmakuVerticalTrack: NSObject, DanmakuTrack, CAAnimationDelegate {
 
     func stop() {
         for cell in cells {
+            cell.cancelDisplay()
             cell.removeFromSuperview()
             cell.layer.removeAllAnimations()
         }
