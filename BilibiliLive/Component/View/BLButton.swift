@@ -77,9 +77,9 @@ class BLCustomButton: BLButton {
 
     override func setup() {
         super.setup()
-        titleFont = .systemFont(ofSize: 24, weight: .medium)
+        titleFont = .systemFont(ofSize: 22, weight: .medium)
         configuration?.imagePlacement = .top
-        configuration?.imagePadding = 8
+        configuration?.imagePadding = 5
         configuration?.contentInsets = .init(top: 6, leading: 8, bottom: 6, trailing: 8)
         configuration?.cornerStyle = .large
     }
@@ -89,7 +89,7 @@ class BLCustomButton: BLButton {
         // 聚焦图标是临时反馈，移开焦点后仍要显示点赞、关注等真实状态。
         let stateImage = isOn ? onImage ?? image : image
         configuration?.image = isFocused ? highLightImage ?? stateImage : stateImage
-        configuration?.preferredSymbolConfigurationForImage = .init(pointSize: title == nil ? 28 : 40, weight: .medium)
+        configuration?.preferredSymbolConfigurationForImage = .init(pointSize: title == nil ? 28 : 30, weight: .medium)
     }
 }
 

@@ -215,7 +215,7 @@ class VideoDetailViewController: UIViewController {
         pageCollectionView.snp.makeConstraints { make in
             pageCollectionViewTopToTitleConstraint = make.top.equalTo(titleLabel.snp.bottom).offset(30).constraint
             pageCollectionViewTopToRangeConstraint = make.top.equalTo(pageRangeCollectionView.snp.bottom).offset(30).constraint
-            make.height.equalTo(150)
+            make.height.equalTo(120)
         }
         pageCollectionViewTopToRangeConstraint?.deactivate()
     }
@@ -726,9 +726,10 @@ extension VideoDetailViewController {
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
                                                   heightDimension: .fractionalHeight(1.0))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
-            let groupSize = NSCollectionLayoutSize(widthDimension: .absolute(300), heightDimension: .absolute(150))
+            let groupSize = NSCollectionLayoutSize(widthDimension: .absolute(270), heightDimension: .absolute(120))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
+            section.contentInsets = .init(top: 0, leading: 56, bottom: 0, trailing: 56)
             section.orthogonalScrollingBehavior = .continuous
             section.interGroupSpacing = 40
             return section
@@ -744,6 +745,7 @@ extension VideoDetailViewController {
             let groupSize = NSCollectionLayoutSize(widthDimension: .absolute(200), heightDimension: .fractionalHeight(1))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
+            section.contentInsets = .init(top: 0, leading: 56, bottom: 0, trailing: 56)
             section.orthogonalScrollingBehavior = .continuous
             section.interGroupSpacing = 40
             return section
@@ -759,7 +761,7 @@ extension VideoDetailViewController {
             let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(0.18), heightDimension: .estimated(200))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = .init(top: 40, leading: 0, bottom: 0, trailing: 0)
+            section.contentInsets = .init(top: 40, leading: 56, bottom: 0, trailing: 56)
             section.orthogonalScrollingBehavior = .continuous
             section.interGroupSpacing = 40
             return section
@@ -879,7 +881,7 @@ class NoteDetailView: UIControl {
 
         addSubview(label)
         label.numberOfLines = 0
-        label.font = UIFont.systemFont(ofSize: 29)
+        label.font = UIFont.systemFont(ofSize: 26)
         label.textColor = UIColor(named: "titleColor")
         label.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview()
