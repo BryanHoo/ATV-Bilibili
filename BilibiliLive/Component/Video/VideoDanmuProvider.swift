@@ -163,29 +163,22 @@ class VideoDanmuProvider {
         }
 
         guard !Task.isCancelled else { return }
-        var dms = reply.elems
-            .filter { $0.mode <= 5 }
-
-        if enableDanmuRemoveDup {
-            var set = Set<String>()
-            dms = dms.filter { set.insert($0.content).inserted }
+        // 一次遍历完成筛选和转换，保持先去重再应用屏蔽规则的顺序。
+        var seen = Set<String>()
+        var models = [Danmu]()
+        for dm in reply.elems where dm.mode <= 5 {
+            guard !Task.isCancelled else { return }
+            if enableDanmuRemoveDup, !seen.insert(dm.content).inserted { continue }
+            if enableDanmuFilter, !VideoDanmuFilter.shared.accept(dm.content) { continue }
+            models.append(Danmu(dm: dm))
         }
-
-        if enableDanmuFilter {
-            dms = dms.filter {
-                VideoDanmuFilter.shared.accept($0.content)
-            }
-        }
-
-        var models = dms
-            .map { Danmu(dm: $0) }
         models.sort { $0.time < $1.time }
         stateLock.withLock {
             guard !Task.isCancelled, videoGeneration == context.generation else { return }
             segments[idx] = .ready(models)
         }
 
-        Logger.debug("[dm] cid:\(context.cid) sidx:\(idx) danmu cnt: \(dms.count)")
+        Logger.debug("[dm] cid:\(context.cid) sidx:\(idx) danmu cnt: \(models.count)")
     }
 
     @discardableResult
@@ -235,14 +228,17 @@ class VideoDanmuProvider {
 
         let diff = time - lastTime
         if diff > 5 || diff < 0 {
-            danmuIdx = dms.firstIndex(where: { $0.time > time }) ?? dms.count
-            upDanmuIdx = upDanmus.firstIndex(where: { $0.time > time }) ?? upDanmus.count
+            // 两类弹幕均已按时间排序，跳过与目标时间相同的整组弹幕。
+            danmuIdx = dms.partitioningIndex { $0.time > time }
+            upDanmuIdx = upDanmus.partitioningIndex { $0.time > time }
         } else if sidx == lastSegmentIdx + 1 {
             danmuIdx = 0
         }
         lastTime = time
         lastSegmentIdx = sidx
 
+        guard (upDanmuIdx < upDanmus.count && upDanmus[upDanmuIdx].time < time) ||
+            (danmuIdx < dms.count && dms[danmuIdx].time < time) else { return }
         let style = DanmuStyle.current
         var batch = [DanmakuTextCellModel]()
         while upDanmuIdx < upDanmus.count {

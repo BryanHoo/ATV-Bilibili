@@ -34,6 +34,15 @@ enum CoreTests {
         testSIDX()
         testLivePackets()
         testMaskData()
+        // 点播跳转取严格大于，蒙版段边界取大于等于，重复时间戳不可混用。
+        for times in [[], [2], [1, 2, 2, 2, 4]] {
+            for target in 0...5 {
+                let after = times.partitioningIndex { $0 > target }
+                let from = times.partitioningIndex { $0 >= target }
+                precondition(after == (times.firstIndex { $0 > target } ?? times.count))
+                precondition(from == (times.firstIndex { $0 >= target } ?? times.count))
+            }
+        }
         print("账号迁移、登出恢复、列表去重、播放序列、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
     }
 

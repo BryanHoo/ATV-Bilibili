@@ -27,13 +27,7 @@ struct MaskData {
     // 索引记录每个压缩段的起始毫秒。窗口左边界可能落在段中，右边界不包含。
     func segmentIndices(for window: Range<UInt64>) -> Range<Int> {
         func lowerBound(_ time: UInt64) -> Int {
-            var low = 0
-            var high = starts.count
-            while low < high {
-                let mid = (low + high) / 2
-                if starts[mid] < time { low = mid + 1 } else { high = mid }
-            }
-            return low
+            starts.partitioningIndex { $0 >= time }
         }
         let first = lowerBound(window.lowerBound)
         let end = lowerBound(window.upperBound)
