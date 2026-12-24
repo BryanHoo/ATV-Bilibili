@@ -69,7 +69,7 @@ class StandardVideoCollectionViewController<T: PlayableData>: UIViewController, 
     }
 
     func goDetail(with record: T) {
-        let detailVC = VideoDetailViewController.create(aid: record.aid, cid: record.cid)
+        let detailVC = VideoDetailViewController.create(aid: record.aid, cid: record.cid, preview: record)
         detailVC.present(from: self)
     }
 

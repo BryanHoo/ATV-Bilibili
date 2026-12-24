@@ -11,7 +11,7 @@ import SwiftyJSON
 import UIKit
 
 final class FollowsViewController: UIViewController, BLTabBarContentVCProtocol {
-    private let sidebar = UICollectionView(frame: .zero, collectionViewLayout: BLSettingLineCollectionViewCell.makeLayout())
+    private let sidebar = UICollectionView(frame: .zero, collectionViewLayout: BLTheme.Layout.makeSidebarLayout())
     private var users = [WebRequest.FollowingUser]()
     private var nextPage: Int? = 1
     private var loading = false
@@ -31,7 +31,7 @@ final class FollowsViewController: UIViewController, BLTabBarContentVCProtocol {
         sidebar.snp.makeConstraints { make in
             make.leading.top.equalTo(view.safeAreaLayoutGuide)
             make.bottom.equalToSuperview()
-            make.width.equalTo(420)
+            make.width.equalTo(BLTheme.Layout.sidebarWidth)
         }
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(handleLayoutModeDidChange),
@@ -198,7 +198,7 @@ final class FollowsGridViewController: StandardVideoCollectionViewController<Dyn
 
     override func goDetail(with feed: DynamicFeedData) {
         let epid = feed.modules.module_dynamic.major?.pgc?.epid
-        let detailVC = VideoDetailViewController.create(aid: feed.aid, cid: feed.cid, epid: epid)
+        let detailVC = VideoDetailViewController.create(aid: feed.aid, cid: feed.cid, epid: epid, preview: feed)
         detailVC.present(from: self)
     }
 }

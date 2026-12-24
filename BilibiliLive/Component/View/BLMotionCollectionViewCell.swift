@@ -11,7 +11,16 @@ import UIKit
 class BLMotionCollectionViewCell: UICollectionViewCell {
     private var motionEffectV: UIInterpolatingMotionEffect!
     private var motionEffectH: UIInterpolatingMotionEffect!
-    var scaleFactor: CGFloat = 1.1
+    var scaleFactor: CGFloat = BLTheme.Focus.cardScale
+
+    var focusMotionOffset: CGFloat { BLTheme.Focus.motionOffset }
+    var focusShadowOffset: CGSize { BLTheme.Focus.shadowOffset }
+    var focusShadowOpacity: Float { BLTheme.Focus.shadowOpacity }
+    var focusShadowRadius: CGFloat { BLTheme.Focus.shadowRadius }
+    var focusShadowCornerRadius: CGFloat { BLTheme.Radius.mediaCard }
+    var focusShadowRect: CGRect? { nil }
+    var anchorsTopOnFocus: Bool { true }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         setup()
@@ -24,11 +33,18 @@ class BLMotionCollectionViewCell: UICollectionViewCell {
 
     func setup() {
         motionEffectV = UIInterpolatingMotionEffect(keyPath: "center.y", type: .tiltAlongVerticalAxis)
-        motionEffectV.maximumRelativeValue = 8
-        motionEffectV.minimumRelativeValue = -8
+        motionEffectV.maximumRelativeValue = focusMotionOffset
+        motionEffectV.minimumRelativeValue = -focusMotionOffset
         motionEffectH = UIInterpolatingMotionEffect(keyPath: "center.x", type: .tiltAlongHorizontalAxis)
-        motionEffectH.maximumRelativeValue = 8
-        motionEffectH.minimumRelativeValue = -8
+        motionEffectH.maximumRelativeValue = focusMotionOffset
+        motionEffectH.minimumRelativeValue = -focusMotionOffset
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if isFocused {
+            updateShadowPath()
+        }
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
@@ -40,6 +56,10 @@ class BLMotionCollectionViewCell: UICollectionViewCell {
                 self.addMotionEffect(self.motionEffectV)
             }
         } else {
+            // 失焦时立即清除阴影，防止快速移动焦点时上一项残留阴影尾巴。
+            layer.shadowOpacity = 0
+            layer.shadowOffset = .zero
+            layer.shadowPath = nil
             coordinator.addCoordinatedAnimations {
                 self.updateTransform()
                 self.removeMotionEffect(self.motionEffectH)
@@ -50,18 +70,31 @@ class BLMotionCollectionViewCell: UICollectionViewCell {
 
     func updateTransform() {
         if isFocused {
-            // 减弱动态效果时仍保留阴影，让内容卡片也能辨认焦点。
+            // 减弱动态效果时仍保留抬升阴影，让卡片清晰传达焦点。
             let scale = UIAccessibility.isReduceMotionEnabled ? 1 : scaleFactor
             transform = CGAffineTransformMakeScale(scale, scale)
-            let scaleDiff = (bounds.size.height * scale - bounds.size.height) / 2
-            transform = CGAffineTransformTranslate(transform, 0, -scaleDiff)
-            layer.shadowOffset = CGSizeMake(0, 16)
-            layer.shadowOpacity = 0.2
-            layer.shadowRadius = 18.0
+            if anchorsTopOnFocus {
+                let scaleDiff = (bounds.size.height * scale - bounds.size.height) / 2
+                transform = CGAffineTransformTranslate(transform, 0, -scaleDiff)
+            }
+            updateShadowPath()
+            layer.shadowOffset = focusShadowOffset
+            layer.shadowOpacity = focusShadowOpacity
+            layer.shadowRadius = focusShadowRadius
         } else {
             transform = CGAffineTransformIdentity
             layer.shadowOpacity = 0
-            layer.shadowOffset = CGSizeMake(0, 0)
+            layer.shadowOffset = .zero
+            layer.shadowPath = nil
         }
+    }
+
+    private func updateShadowPath() {
+        guard let rect = focusShadowRect, !rect.isEmpty else {
+            layer.shadowPath = nil
+            return
+        }
+        // 显式指定圆角阴影路径，避免对 UIVisualEffectView / 透明文本做离屏 alpha 采样造成脏灰投影。
+        layer.shadowPath = UIBezierPath(roundedRect: rect, cornerRadius: focusShadowCornerRadius).cgPath
     }
 }

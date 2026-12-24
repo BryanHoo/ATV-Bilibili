@@ -21,7 +21,7 @@ class HistoryViewController: UIViewController {
     }
 
     func goDetail(with history: HistoryData) {
-        let detailVC = VideoDetailViewController.create(aid: history.aid, cid: history.cid ?? 0)
+        let detailVC = VideoDetailViewController.create(aid: history.aid, cid: history.cid ?? 0, preview: history)
         detailVC.present(from: self)
     }
 

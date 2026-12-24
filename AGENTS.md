@@ -58,19 +58,21 @@ The app uses a layered architecture with a factory-based navigation system:
 
 ## Reusable UI Components (`Component/View/`)
 
-All interactive cells and buttons are built for tvOS focus engine — expect scale/parallax animations on focus as a baseline.
+All interactive cells and buttons are built for tvOS focus engine — expect scale/parallax animations on focus as a baseline. Follow Apple HIG — Materials: Liquid Glass is reserved for navigation and interactive controls, while content surfaces (video thumbnails, comments, synopses) stay clear and unobstructed.
 
-**`BLButton`** — Base `UIButton` using the native Liquid Glass configuration and tvOS focus behavior. Use `onPrimaryAction` callback instead of `addTarget`.
+**`BLTheme`** — Central design-system tokens for tvOS 26: semantic colors (`BLTheme.Color`), Liquid Glass & panel blur factories (`BLTheme.Material`), Dynamic Type typography (`BLTheme.Typography`), continuous corner radii (`BLTheme.Radius`), TV-safe spacing (`BLTheme.Spacing`), unified sidebar layout (`BLTheme.Layout.makeSidebarLayout()`), and focus elevation metrics (`BLTheme.Focus`).
+
+**`BLButton`** — Base `UIButton` using native tvOS 26 Liquid Glass configurations (`BLButton.Style`: `.glass`, `.prominentGlass`, `.clearGlass`) and tvOS focus behavior. Use `onPrimaryAction` callback instead of `addTarget`.
 - **`BLCustomButton`** — Adds image + title label below, `isOn` toggle state, three image states (default / on / highlighted). IBDesignable.
-- **`BLCustomTextButton`** — Text-only variant; changes color on focus. Carries an optional `object: Any?` for associated data.
+- **`BLCustomTextButton`** — Text-only variant; carries an optional `object: Any?` for associated data.
 
-**`BLMotionCollectionViewCell`** — Use for content cards such as video covers. Override `setup()` for layout and set `scaleFactor` for zoom intensity.
+**`BLMotionCollectionViewCell`** — Use for content cards such as video covers and comment cards (`ReplyCell`). Override `setup()` for layout and set `scaleFactor` for zoom intensity.
 
-**`BLControlCollectionViewCell`** — Use for navigation and actions. Inherits motion from `BLMotionCollectionViewCell` and applies Liquid Glass only to the focused control. Call `super.setup()` and keep the content view background clear.
-- **`BLSettingLineCollectionViewCell`** — Sidebar row with a checkmark for selection. `makeLayout()` returns a collection view layout with 70pt rows.
+**`BLControlCollectionViewCell`** — Use for navigation and actions. Inherits motion from `BLMotionCollectionViewCell` and applies Liquid Glass only to the focused control. Override `surfaceRole` (`.sidebarRow`, `.controlTile`, `.overlayRow`) to match its resting surface, call `super.setup()`, and keep the content view background clear.
+- **`BLSettingLineCollectionViewCell`** — Sidebar row (`.sidebarRow`) with a checkmark for selection. `makeLayout()` delegates to `BLTheme.Layout.makeSidebarLayout()` (72pt rows, 440pt sidebar width with 28pt horizontal focus buffer).
 - **`BLTextOnlyCollectionViewCell`** — Centered two-line control for episode navigation.
 
-**`BLOverlayView`** — Gradient overlay for feed cards. Call `configure(_ overlay: DisplayOverlay)` with left/right `DisplayOverlayItem` arrays (SF Symbol icon + text) and an optional colored badge. Used inside `FeedCollectionViewCell`.
+**`BLOverlayView`** — Smooth 3-stop gradient overlay for feed cards. Call `configure(_ overlay: DisplayOverlay)` with left/right `DisplayOverlayItem` arrays (SF Symbol icon + text) and an optional colored badge. Used inside `FeedCollectionViewCell`.
 
 ## Feed System (`Component/Feed/`)
 

@@ -3,7 +3,9 @@
 //
 
 import Alamofire
+import Combine
 import Kingfisher
+import SnapKit
 import UIKit
 
 class ReplyDetailViewController: UIViewController {
@@ -12,8 +14,10 @@ class ReplyDetailViewController: UIViewController {
     private var titleLabel: UILabel!
     private var replyLabel: UIButton!
     private var replyCollectionView: UICollectionView!
+    private var replyCollectionHeightConstraint: Constraint?
     private var imageStackView: UIStackView!
     private var buttonStackView: UIStackView!
+    private var subscriptions = Set<AnyCancellable>()
 
     private let reply: Replys.Reply
 
@@ -32,7 +36,7 @@ class ReplyDetailViewController: UIViewController {
 
         setUpViews()
         replyLabel.setTitle(reply.content.message, for: .normal)
-        replyLabel.setTitleColor(UIColor.label, for: .normal)
+        replyLabel.setTitleColor(BLTheme.Color.primaryText, for: .normal)
         if let attr = reply.createAttributedString(displayView: replyLabel) {
             replyLabel.setAttributedTitle(attr, for: .normal)
         }
@@ -41,6 +45,8 @@ class ReplyDetailViewController: UIViewController {
             let imageView = UIImageView()
             imageView.kf.setImage(with: url)
             imageView.contentMode = .scaleAspectFit
+            imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
+            imageView.clipsToBounds = true
             imageView.snp.makeConstraints { make in
                 make.height.lessThanOrEqualTo(500)
             }
@@ -68,6 +74,27 @@ class ReplyDetailViewController: UIViewController {
         detailVC.present(from: self)
     }
 
+    private func makeReplyLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { _, _ in
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / 3.0),
+                                                  heightDimension: .fractionalHeight(1.0))
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
+                                                   heightDimension: .absolute(320))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: 3)
+            group.interItemSpacing = .fixed(BLTheme.Spacing.gridColumnGapCompact)
+            let section = NSCollectionLayoutSection(group: group)
+            section.contentInsets = NSDirectionalEdgeInsets(
+                top: 12,
+                leading: BLTheme.Spacing.screenHorizontal,
+                bottom: BLTheme.Spacing.screenVertical,
+                trailing: BLTheme.Spacing.screenHorizontal
+            )
+            section.interGroupSpacing = BLTheme.Spacing.gridRowGapCompact
+            return section
+        }
+    }
+
     private func setUpViews() {
         scrollView = {
             let scroll = UIScrollView()
@@ -91,12 +118,12 @@ class ReplyDetailViewController: UIViewController {
         titleLabel = {
             let label = UILabel()
             contentView.addSubview(label)
-            label.font = .boldSystemFont(ofSize: 60)
+            BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: label, color: BLTheme.Color.primaryText)
             label.text = "评论"
 
             label.snp.makeConstraints { make in
                 make.centerX.equalToSuperview()
-                make.top.equalToSuperview().offset(20)
+                make.top.equalToSuperview().offset(BLTheme.Spacing.screenVertical)
             }
 
             return label
@@ -107,13 +134,14 @@ class ReplyDetailViewController: UIViewController {
             contentView.addSubview(label)
             label.titleLabel?.numberOfLines = 0
             label.titleLabel?.textAlignment = .left
-            label.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+            label.titleLabel?.font = BLTheme.Typography.body
+            label.titleLabel?.adjustsFontForContentSizeCategory = true
             label.contentHorizontalAlignment = .left
             label.setContentCompressionResistancePriority(.required, for: .vertical)
             label.snp.makeConstraints { make in
-                make.top.equalTo(self.titleLabel.snp.bottom).offset(60)
-                make.leading.equalTo(contentView.snp.leadingMargin)
-                make.trailing.equalTo(contentView.snp.trailingMargin)
+                make.top.equalTo(self.titleLabel.snp.bottom).offset(BLTheme.Spacing.sectionGap)
+                make.leading.equalToSuperview().offset(BLTheme.Spacing.screenHorizontal)
+                make.trailing.equalToSuperview().offset(-BLTheme.Spacing.screenHorizontal)
             }
             label.titleLabel?.snp.makeConstraints { make in
                 make.top.bottom.equalToSuperview()
@@ -126,13 +154,13 @@ class ReplyDetailViewController: UIViewController {
             let stackView = UIStackView()
             stackView.axis = .horizontal
             stackView.distribution = .fillEqually
-            stackView.spacing = 10
+            stackView.spacing = 24
             contentView.addSubview(stackView)
 
             stackView.snp.makeConstraints { make in
-                make.top.equalTo(self.replyLabel.snp.bottom).offset(60)
-                make.leading.equalTo(contentView.snp.leadingMargin)
-                make.trailing.equalTo(contentView.snp.trailingMargin)
+                make.top.equalTo(self.replyLabel.snp.bottom).offset(BLTheme.Spacing.sectionGap)
+                make.leading.equalToSuperview().offset(BLTheme.Spacing.screenHorizontal)
+                make.trailing.equalToSuperview().offset(-BLTheme.Spacing.screenHorizontal)
             }
             return stackView
         }()
@@ -141,36 +169,39 @@ class ReplyDetailViewController: UIViewController {
             let stackView = UIStackView()
             stackView.axis = .horizontal
             stackView.alignment = .leading
-            stackView.spacing = 10
+            stackView.spacing = 20
             stackView.distribution = .equalSpacing
             contentView.addSubview(stackView)
             stackView.snp.makeConstraints { make in
-                make.top.equalTo(self.imageStackView.snp.bottom).offset(60)
-                make.leading.equalTo(contentView.snp.leadingMargin)
-                make.trailing.lessThanOrEqualTo(contentView.snp.trailingMargin)
+                make.top.equalTo(self.imageStackView.snp.bottom).offset(32)
+                make.leading.equalToSuperview().offset(BLTheme.Spacing.screenHorizontal)
+                make.trailing.lessThanOrEqualToSuperview().offset(-BLTheme.Spacing.screenHorizontal)
             }
             return stackView
         }()
 
         replyCollectionView = {
-            let flowLayout = UICollectionViewFlowLayout()
-            flowLayout.itemSize = CGSize(width: 582, height: 360)
-            flowLayout.sectionInset = .init(top: 0, left: 60, bottom: 0, right: 60)
-            flowLayout.minimumLineSpacing = 10
-            flowLayout.minimumInteritemSpacing = 10
-
-            let collectionView = UICollectionView(frame: .zero, collectionViewLayout: flowLayout)
+            let collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeReplyLayout())
+            collectionView.backgroundColor = .clear
+            collectionView.clipsToBounds = false
+            collectionView.isScrollEnabled = false
             contentView.addSubview(collectionView)
             collectionView.dataSource = self
             collectionView.delegate = self
-            collectionView.register(UINib(nibName: ReplyCell.identifier, bundle: nil), forCellWithReuseIdentifier: ReplyCell.identifier)
+            collectionView.register(ReplyCell.self, forCellWithReuseIdentifier: ReplyCell.identifier)
 
             collectionView.snp.makeConstraints { make in
                 make.leading.trailing.equalToSuperview()
-                make.top.equalTo(self.buttonStackView.snp.bottom).offset(60)
-                make.height.width.equalTo(360)
+                make.top.equalTo(self.buttonStackView.snp.bottom).offset(BLTheme.Spacing.sectionGap)
+                self.replyCollectionHeightConstraint = make.height.equalTo(360).constraint
                 make.bottom.equalToSuperview()
             }
+
+            collectionView.publisher(for: \.contentSize)
+                .sink { [weak self] newSize in
+                    self?.replyCollectionHeightConstraint?.update(offset: max(newSize.height, 0))
+                }
+                .store(in: &subscriptions)
 
             return collectionView
         }()

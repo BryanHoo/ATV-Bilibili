@@ -49,23 +49,25 @@ class SettingsViewController: UIViewController {
         }
     }
 
-    // 把栏间留白纳入列表的裁剪范围，给焦点放大、视差和阴影留出空间。
-    private static let focusPadding: CGFloat = 48
-
     let collectionView: UICollectionView = {
-        let layout = UICollectionViewCompositionalLayout { sectionIndex, environment -> NSCollectionLayoutSection? in
-            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(68))
+        let layout = UICollectionViewCompositionalLayout { _, _ -> NSCollectionLayoutSection? in
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(BLTheme.Layout.sidebarRowHeight))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
 
-            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(68))
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(BLTheme.Layout.sidebarRowHeight))
             let group = NSCollectionLayoutGroup.vertical(layoutSize: groupSize, subitems: [item])
-            group.interItemSpacing = .fixed(10)
 
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets.leading = SettingsViewController.focusPadding
+            section.contentInsets = NSDirectionalEdgeInsets(
+                top: 8,
+                leading: BLTheme.Layout.sidebarContentGap,
+                bottom: 24,
+                trailing: 0
+            )
+            section.supplementariesFollowContentInsets = true
             let headerSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
-                heightDimension: .estimated(44)
+                heightDimension: .estimated(56)
             )
 
             let header = NSCollectionLayoutBoundarySupplementaryItem(
@@ -75,7 +77,7 @@ class SettingsViewController: UIViewController {
             )
             header.pinToVisibleBounds = false
             section.boundarySupplementaryItems = [header]
-            section.interGroupSpacing = 10
+            section.interGroupSpacing = BLTheme.Layout.sidebarRowSpacing
             return section
         }
         return UICollectionView(frame: .zero, collectionViewLayout: layout)
@@ -88,8 +90,7 @@ class SettingsViewController: UIViewController {
         view.addSubview(collectionView)
         collectionView.remembersLastFocusedIndexPath = false
         collectionView.snp.makeConstraints { make in
-            make.top.trailing.bottom.equalToSuperview()
-            make.leading.equalToSuperview().offset(20 - Self.focusPadding)
+            make.edges.equalToSuperview()
         }
 
         collectionView.delegate = self
@@ -379,32 +380,39 @@ class SettingsSwitchCell: BLControlCollectionViewCell {
 
     func set(with model: SettingsViewController.CellModel) {
         titleLabel.text = model.title
-        descLabel.text = model.desp()
+        let value = model.desp()
+        descLabel.text = value
+        accessibilityLabel = model.title
+        accessibilityValue = value.isEmpty ? nil : value
         model.updateAction = { [weak self] in
-            self?.descLabel.text = model.desp()
+            let updated = model.desp()
+            self?.descLabel.text = updated
+            self?.accessibilityValue = updated.isEmpty ? nil : updated
         }
     }
 
     override func setup() {
         super.setup()
         scaleFactor = 1.02
-        titleLabel.textColor = .label
-        descLabel.textColor = .secondaryLabel
+        BLTheme.Typography.apply(BLTheme.Typography.bodyMedium, to: titleLabel, color: BLTheme.Color.primaryText)
+        BLTheme.Typography.apply(BLTheme.Typography.subtitle, to: descLabel, color: BLTheme.Color.secondaryText)
         contentView.addSubview(titleLabel)
         contentView.addSubview(descLabel)
 
         titleLabel.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(20)
+            make.leading.equalToSuperview().offset(BLTheme.Spacing.controlInsetHorizontal)
             make.centerY.equalToSuperview()
-            make.trailing.lessThanOrEqualTo(descLabel.snp.leading).offset(-10)
+            make.trailing.lessThanOrEqualTo(descLabel.snp.leading).offset(-16)
         }
 
         descLabel.snp.makeConstraints { make in
-            make.trailing.equalToSuperview().offset(-20)
+            make.trailing.equalToSuperview().offset(-BLTheme.Spacing.controlInsetHorizontal)
             make.centerY.equalToSuperview()
         }
 
         descLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 }
 
@@ -423,12 +431,11 @@ class SettingsHeaderView: UICollectionReusableView {
 
     func setup() {
         addSubview(label)
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.textColor = UIColor.secondaryLabel
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: label, color: BLTheme.Color.secondaryText)
         label.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(20)
-            make.top.equalToSuperview().offset(20)
-            make.bottom.equalToSuperview().offset(-20)
+            make.leading.equalToSuperview().offset(BLTheme.Spacing.controlInsetHorizontal)
+            make.top.equalToSuperview().offset(24)
+            make.bottom.equalToSuperview().offset(-12)
         }
     }
 }

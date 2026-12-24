@@ -8,14 +8,27 @@
 import UIKit
 
 class BLButton: UIButton {
+    enum Style {
+        case glass
+        case prominentGlass
+        case clearGlass
+    }
+
     var onPrimaryAction: ((BLButton) -> Void)?
+
+    var style: Style = .glass {
+        didSet {
+            guard oldValue != style else { return }
+            applyStyle()
+        }
+    }
 
     @IBInspectable var title: String? {
         get { configuration?.title }
         set { configuration?.title = newValue }
     }
 
-    var titleFont: UIFont = .systemFont(ofSize: 28) {
+    var titleFont: UIFont = BLTheme.Typography.bodyMedium {
         didSet { applyTitleFont() }
     }
 
@@ -30,14 +43,50 @@ class BLButton: UIButton {
     }
 
     func setup() {
-        // 交给系统处理焦点、按压和玻璃上的前景色，保留 storyboard 和代码两种事件绑定。
-        configuration = .glass()
-        configuration?.contentInsets = .init(top: 10, leading: 24, bottom: 10, trailing: 24)
+        // 交给系统处理焦点、按压和液态玻璃上的前景色，保留 storyboard 和代码两种事件绑定。
+        configuration = makeBaseConfiguration(for: style)
+        configuration?.contentInsets = .init(
+            top: BLTheme.Spacing.controlInsetVertical,
+            leading: BLTheme.Spacing.controlInsetHorizontal,
+            bottom: BLTheme.Spacing.controlInsetVertical,
+            trailing: BLTheme.Spacing.controlInsetHorizontal
+        )
         applyTitleFont()
         addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.onPrimaryAction?(self)
         }, for: .primaryActionTriggered)
+    }
+
+    private func makeBaseConfiguration(for style: Style) -> UIButton.Configuration {
+        switch style {
+        case .glass:
+            return .glass()
+        case .prominentGlass:
+            return .prominentGlass()
+        case .clearGlass:
+            return .clearGlass()
+        }
+    }
+
+    private func applyStyle() {
+        let previous = configuration
+        var next = makeBaseConfiguration(for: style)
+        if let previous {
+            next.title = previous.title
+            next.subtitle = previous.subtitle
+            next.image = previous.image
+            next.imagePlacement = previous.imagePlacement
+            next.imagePadding = previous.imagePadding
+            next.contentInsets = previous.contentInsets
+            next.cornerStyle = previous.cornerStyle
+            next.titleAlignment = previous.titleAlignment
+            next.titleLineBreakMode = previous.titleLineBreakMode
+            next.preferredSymbolConfigurationForImage = previous.preferredSymbolConfigurationForImage
+        }
+        configuration = next
+        applyTitleFont()
+        setNeedsUpdateConfiguration()
     }
 
     private func applyTitleFont() {
@@ -77,10 +126,10 @@ class BLCustomButton: BLButton {
 
     override func setup() {
         super.setup()
-        titleFont = .systemFont(ofSize: 22, weight: .medium)
+        titleFont = BLTheme.Typography.compactButton
         configuration?.imagePlacement = .top
-        configuration?.imagePadding = 5
-        configuration?.contentInsets = .init(top: 6, leading: 8, bottom: 6, trailing: 8)
+        configuration?.imagePadding = 6
+        configuration?.contentInsets = .init(top: 8, leading: 10, bottom: 8, trailing: 10)
         configuration?.cornerStyle = .large
     }
 

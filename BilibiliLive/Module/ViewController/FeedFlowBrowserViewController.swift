@@ -54,8 +54,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
     private let listTitleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 42, weight: .bold)
-        label.textColor = .white
+        BLTheme.Typography.apply(BLTheme.Typography.heroTitle, to: label, color: BLTheme.Color.onMediaText)
         return label
     }()
 
@@ -76,37 +75,33 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private let previewLoadingView = UIActivityIndicatorView(style: .large)
 
     // 视频亮度不可控，提示和加载状态仅在文字、图标下方压暗，避免看起来像焦点按钮。
-    static let overlayBackgroundColor = UIColor.black.withAlphaComponent(0.68)
+    static let overlayBackgroundColor = BLTheme.Color.scrim
     private let leftGradient = CAGradientLayer()
 
     private let previewTitleLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 44, weight: .bold)
-        label.textColor = .white
+        BLTheme.Typography.apply(BLTheme.Typography.heroTitle, to: label, color: BLTheme.Color.onMediaText)
         label.numberOfLines = 2
         return label
     }()
 
     private let previewMetaLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 28, weight: .medium)
-        label.textColor = UIColor.white.withAlphaComponent(0.85)
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitleCompact, to: label, color: BLTheme.Color.onMediaSecondaryText)
         label.numberOfLines = 2
         return label
     }()
 
     private let previewHintLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 24, weight: .medium)
-        label.textColor = UIColor.white.withAlphaComponent(0.72)
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: label, color: BLTheme.Color.onMediaTertiaryText)
         label.numberOfLines = 2
         return label
     }()
 
     private let emptyStateLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 30, weight: .medium)
-        label.textColor = UIColor.white.withAlphaComponent(0.72)
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitle, to: label, color: BLTheme.Color.onMediaSecondaryText)
         label.numberOfLines = 2
         label.textAlignment = .center
         label.isHidden = true
@@ -361,7 +356,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
         listCollectionView.snp.makeConstraints { make in
             make.top.equalTo(listTitleLabel.snp.bottom).offset(18)
-            make.leading.equalToSuperview().offset(36)
+            make.leading.equalTo(view.safeAreaLayoutGuide)
             make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom).offset(-24)
             make.width.equalTo(470)
         }
@@ -371,7 +366,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         infoOverlayView.spacing = 8
         infoOverlayView.isUserInteractionEnabled = false
         infoOverlayView.backgroundColor = Self.overlayBackgroundColor
-        infoOverlayView.cornerConfiguration = .corners(radius: 24)
+        infoOverlayView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.overlay))
         infoOverlayView.isLayoutMarginsRelativeArrangement = true
         infoOverlayView.directionalLayoutMargins = .init(top: 20, leading: 24, bottom: 20, trailing: 24)
         view.addSubview(infoOverlayView)

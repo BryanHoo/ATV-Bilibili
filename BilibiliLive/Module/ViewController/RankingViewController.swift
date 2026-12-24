@@ -104,7 +104,7 @@ class RankingSeasonContentViewController: StandardVideoCollectionViewController<
     }
 
     override func goDetail(with record: Season) {
-        let detailVC = VideoDetailViewController.create(seasonId: record.season_id)
+        let detailVC = VideoDetailViewController.create(seasonId: record.season_id, preview: record)
         detailVC.present(from: self)
     }
 }

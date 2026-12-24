@@ -13,7 +13,7 @@ final class VideoPlayerDiscoveryInfoViewController: UIViewController {
         static let cardWidth: CGFloat = 320
         static let cardHeight: CGFloat = 248
         static let sectionInsets = NSDirectionalEdgeInsets(top: 28, leading: 32, bottom: 28, trailing: 32)
-        static let interGroupSpacing: CGFloat = 28
+        static let interGroupSpacing: CGFloat = BLTheme.Spacing.gridColumnGapCompact
         static let preferredHeight: CGFloat = 360
     }
 
@@ -60,8 +60,7 @@ final class VideoPlayerDiscoveryInfoViewController: UIViewController {
 
     private let emptyLabel: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 28, weight: .medium)
-        label.textColor = UIColor.white.withAlphaComponent(0.75)
+        BLTheme.Typography.apply(BLTheme.Typography.bodyMedium, to: label, color: BLTheme.Color.secondaryText)
         label.numberOfLines = 2
         label.textAlignment = .center
         label.isHidden = true

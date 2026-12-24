@@ -30,22 +30,21 @@ class CategoryViewController: UIViewController, BLTabBarContentVCProtocol {
     func initTypeCollectionView() {
         // 收藏夹异步加载，列表为空时没有可选的首项。
         guard typeCollectionView == nil, !categories.isEmpty else { return }
-        typeCollectionView = UICollectionView(frame: .zero, collectionViewLayout: BLSettingLineCollectionViewCell.makeLayout())
+        typeCollectionView = UICollectionView(frame: .zero, collectionViewLayout: BLTheme.Layout.makeSidebarLayout())
         typeCollectionView.register(BLSettingLineCollectionViewCell.self, forCellWithReuseIdentifier: "cell")
         view.addSubview(typeCollectionView)
         typeCollectionView.snp.makeConstraints { make in
-            make.leading.bottom.equalToSuperview()
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
-            make.width.equalTo(500)
+            make.leading.top.equalTo(view.safeAreaLayoutGuide)
+            make.bottom.equalToSuperview()
+            make.width.equalTo(BLTheme.Layout.sidebarWidth)
         }
         typeCollectionView.dataSource = self
         typeCollectionView.delegate = self
 
         view.addSubview(contentView)
         contentView.snp.makeConstraints { make in
-            make.bottom.right.equalToSuperview()
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
-            make.left.equalTo(typeCollectionView.snp.right)
+            make.top.bottom.trailing.equalToSuperview()
+            make.leading.equalTo(typeCollectionView.snp.trailing)
         }
         typeCollectionView.selectItem(at: IndexPath(item: 0, section: 0), animated: false, scrollPosition: .top)
         collectionView(typeCollectionView, didSelectItemAt: IndexPath(item: 0, section: 0))

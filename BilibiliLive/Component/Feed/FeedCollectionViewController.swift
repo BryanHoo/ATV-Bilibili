@@ -195,8 +195,6 @@ class FeedCollectionViewController: UIViewController {
             widthDimension: .fractionalWidth(style.fractionalWidth),
             heightDimension: heightDimension
         ))
-        let hSpacing: CGFloat = style == .large ? 35 : 30
-        item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: hSpacing, bottom: 0, trailing: hSpacing)
         let group = NSCollectionLayoutGroup.horizontal(
             layoutSize: NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
@@ -205,16 +203,35 @@ class FeedCollectionViewController: UIViewController {
             repeatingSubitem: item,
             count: style.feedColCount
         )
-        let vSpacing: CGFloat = style == .large ? 24 : 16
-        let baseSpacing: CGFloat = style == .sideBar ? 24 : 0
-        group.edgeSpacing = NSCollectionLayoutEdgeSpacing(leading: .fixed(baseSpacing), top: .fixed(vSpacing), trailing: .fixed(0), bottom: .fixed(vSpacing))
-        let section = NSCollectionLayoutSection(group: group)
-        if baseSpacing > 0 {
-            section.contentInsets = NSDirectionalEdgeInsets(top: baseSpacing, leading: 0, bottom: 0, trailing: 0)
+
+        let columnGap: CGFloat
+        let rowGap: CGFloat
+        switch style {
+        case .large:
+            columnGap = BLTheme.Spacing.gridColumnGapLarge
+            rowGap = BLTheme.Spacing.gridRowGapLarge
+        case .normal:
+            columnGap = BLTheme.Spacing.gridColumnGap
+            rowGap = BLTheme.Spacing.gridRowGap
+        case .sideBar:
+            columnGap = BLTheme.Spacing.gridColumnGapCompact
+            rowGap = BLTheme.Spacing.gridRowGapCompact
         }
 
+        group.interItemSpacing = .fixed(columnGap)
+        let section = NSCollectionLayoutSection(group: group)
+        section.interGroupSpacing = rowGap
+        // tvOS 下 CompositionalLayout 默认遵循安全区外边距；侧栏右侧内容仅补充栏间留白。
+        section.contentInsets = NSDirectionalEdgeInsets(
+            top: style == .sideBar ? 16 : 24,
+            leading: style == .sideBar ? BLTheme.Layout.sidebarContentGap : 0,
+            bottom: BLTheme.Spacing.screenVertical,
+            trailing: 0
+        )
+        section.supplementariesFollowContentInsets = true
+
         if showHeader {
-            let headerHeight = customHeaderConfig?.estimatedHeight ?? 44
+            let headerHeight = customHeaderConfig?.estimatedHeight ?? 56
             let headerKind = customHeaderConfig?.elementKind ?? TitleSupplementaryView.reuseIdentifier
             let titleSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
                                                    heightDimension: .estimated(headerHeight))

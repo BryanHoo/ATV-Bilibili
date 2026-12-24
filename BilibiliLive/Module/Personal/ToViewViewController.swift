@@ -56,7 +56,7 @@ class ToViewViewController: StandardVideoCollectionViewController<ToViewData> {
     }
 
     override func goDetail(with feed: ToViewData) {
-        let vc = VideoDetailViewController.create(aid: feed.aid, cid: feed.cid)
+        let vc = VideoDetailViewController.create(aid: feed.aid, cid: feed.cid, preview: feed)
         vc.present(from: self)
     }
 
@@ -197,11 +197,11 @@ class ToViewHeaderSupplementaryView: UICollectionReusableView {
         super.init(frame: frame)
         addSubview(clearWatchedButton)
         clearWatchedButton.title = "清除已看完"
-        clearWatchedButton.titleFont = .systemFont(ofSize: 26, weight: .medium)
+        clearWatchedButton.titleFont = BLTheme.Typography.subtitle
         clearWatchedButton.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(30)
-            make.top.equalToSuperview().offset(10)
-            make.bottom.equalToSuperview().offset(-20)
+            make.leading.equalToSuperview()
+            make.top.equalToSuperview().offset(8)
+            make.bottom.equalToSuperview().offset(-BLTheme.Spacing.sectionHeaderBottom)
         }
         clearWatchedButton.onPrimaryAction = { [weak self] _ in
             self?.onClearWatchedTapped?()

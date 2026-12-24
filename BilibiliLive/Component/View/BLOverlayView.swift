@@ -13,12 +13,15 @@ class BLOverlayView: UIView {
 
     var fontSize: CGFloat = 21
 
-    // 1. 渐变层
+    // 1. 底部三段平滑渐变遮罩，仅增强画面上的文字可读性，不引入玻璃模糊。
     private let gradientLayer: CAGradientLayer = {
         let layer = CAGradientLayer()
-        // 透明 -> 黑色(60%透明度)
-        layer.colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.6).cgColor]
-        layer.locations = [0.0, 1.0]
+        layer.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.28).cgColor,
+            UIColor.black.withAlphaComponent(0.72).cgColor,
+        ]
+        layer.locations = [0.0, 0.48, 1.0]
         return layer
     }()
 
@@ -43,8 +46,9 @@ class BLOverlayView: UIView {
     // 4. 右上角角标容器
     private let badgeContainer: UIView = {
         let view = UIView()
-        view.backgroundColor = .systemPink
-        view.layer.cornerRadius = 12
+        view.backgroundColor = BLTheme.Color.accent
+        view.layer.cornerRadius = BLTheme.Radius.badge
+        view.layer.cornerCurve = .continuous
         view.layer.maskedCorners = [.layerMinXMaxYCorner]
         view.layer.masksToBounds = true
         view.isHidden = true
@@ -53,8 +57,7 @@ class BLOverlayView: UIView {
 
     private let badgeLabel: UILabel = {
         let label = UILabel()
-        label.textColor = .white
-        label.font = .systemFont(ofSize: 20, weight: .semibold)
+        BLTheme.Typography.apply(BLTheme.Typography.badge, to: label, color: BLTheme.Color.onMediaText)
         label.textAlignment = .center
         return label
     }()
@@ -76,9 +79,7 @@ class BLOverlayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // 关键：在这里更新渐变层的 frame，确保它始终位于视图底部
-        // 假设渐变层高度为 40pt
-        let gradientHeight: CGFloat = 60
+        let gradientHeight = min(bounds.height * 0.55, 72)
         gradientLayer.frame = CGRect(
             x: 0,
             y: bounds.height - gradientHeight,
@@ -90,7 +91,6 @@ class BLOverlayView: UIView {
     // MARK: - Setup
 
     private func setupUI() {
-        // 插入渐变层到最底层
         layer.addSublayer(gradientLayer)
 
         addSubview(leftStackView)
@@ -101,33 +101,31 @@ class BLOverlayView: UIView {
     }
 
     private func setupConstraints() {
-        // 左侧容器
         leftStackView.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(8)
-            make.bottom.equalToSuperview().offset(-6)
+            make.leading.equalToSuperview().offset(12)
+            make.bottom.equalToSuperview().offset(-10)
         }
 
-        // 右侧容器
         rightStackView.snp.makeConstraints { make in
-            make.trailing.equalToSuperview().offset(-8)
-            make.bottom.equalToSuperview().offset(-6)
+            make.trailing.equalToSuperview().offset(-12)
+            make.bottom.equalToSuperview().offset(-10)
+            make.leading.greaterThanOrEqualTo(leftStackView.snp.trailing).offset(8)
         }
 
-        // 角标
         badgeContainer.snp.makeConstraints { make in
             make.top.equalToSuperview()
             make.trailing.equalToSuperview()
         }
 
         badgeLabel.snp.makeConstraints { make in
-            make.edges.equalToSuperview().inset(UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
+            make.edges.equalToSuperview().inset(UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
         }
     }
 
     // MARK: - Public API
 
     /// 设置角标
-    func setBadge(text: String?, color: UIColor = .systemPink) {
+    func setBadge(text: String?, color: UIColor = BLTheme.Color.accent) {
         if let text = text, !text.isEmpty {
             badgeLabel.text = text
             badgeContainer.backgroundColor = color
@@ -139,52 +137,48 @@ class BLOverlayView: UIView {
 
     /// 配置显示数据
     func configure(_ overlay: DisplayOverlay) {
-        // 清空现有视图
         leftStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rightStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        // 添加左侧项目
         for item in overlay.leftItems {
-            let itemView = createInfoItem(icon: item.icon, text: item.text)
-            leftStackView.addArrangedSubview(itemView)
+            leftStackView.addArrangedSubview(createInfoItem(icon: item.icon, text: item.text))
         }
 
-        // 添加右侧项目
         for item in overlay.rightItems {
-            let itemView = createInfoItem(icon: item.icon, text: item.text)
-            rightStackView.addArrangedSubview(itemView)
+            rightStackView.addArrangedSubview(createInfoItem(icon: item.icon, text: item.text))
         }
 
-        // 配置角标
+        gradientLayer.isHidden = overlay.leftItems.isEmpty && overlay.rightItems.isEmpty
+
         if let badgeText = overlay.badge?.text, !badgeText.isEmpty {
             badgeLabel.text = badgeText
+            badgeContainer.backgroundColor = overlay.badge?.color ?? BLTheme.Color.accent
             badgeContainer.isHidden = false
         } else {
             badgeContainer.isHidden = true
-        }
-        if let color = overlay.badge?.color {
-            badgeContainer.backgroundColor = color
         }
     }
 
     // MARK: - Helper Methods
 
-    // 创建包含图标和Label的小容器
     private func createInfoItem(icon: String?, text: String) -> UIView {
         let container = UIView()
 
         let label = UILabel()
-        label.textColor = .white
-        label.font = .systemFont(ofSize: fontSize)
+        label.textColor = BLTheme.Color.onMediaText
+        label.font = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
         label.text = text
 
         container.addSubview(label)
 
         if let iconName = icon {
-            let config = UIImage.SymbolConfiguration(pointSize: 10, weight: .regular)
+            // 按实际字号渲染 SF Symbol，避免小尺寸位图拉伸发糊。
+            let symbolPointSize = max(14, fontSize * 0.85)
+            let config = UIImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .semibold)
             let image = UIImage(systemName: iconName, withConfiguration: config)?
-                .withTintColor(.white, renderingMode: .alwaysOriginal)
+                .withTintColor(BLTheme.Color.onMediaText, renderingMode: .alwaysOriginal)
             let imageView = UIImageView(image: image)
+            imageView.contentMode = .scaleAspectFit
 
             container.addSubview(imageView)
 
@@ -194,11 +188,10 @@ class BLOverlayView: UIView {
             }
 
             label.snp.makeConstraints { make in
-                make.leading.equalTo(imageView.snp.trailing).offset(2)
+                make.leading.equalTo(imageView.snp.trailing).offset(4)
                 make.trailing.top.bottom.equalToSuperview()
             }
         } else {
-            // 无图标时，label直接填充整个容器
             label.snp.makeConstraints { make in
                 make.edges.equalToSuperview()
             }

@@ -10,6 +10,7 @@ import MarqueeLabel
 import TVUIKit
 import UIKit
 
+/// 内容卡片：保持纯净 16:9 封面与清晰排版层级，绝不对内容卡片套用 Liquid Glass。
 class FeedCollectionViewCell: BLMotionCollectionViewCell {
     var onLongPress: (() -> Void)?
     var styleOverride: FeedDisplayStyle? { didSet { if oldValue != styleOverride { updateStyle() } }}
@@ -21,36 +22,35 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
     private let avatarView = UIImageView()
     private let overlayView = BLOverlayView()
 
+    override var focusShadowRect: CGRect? { imageView.frame }
+
     override func setup() {
         super.setup()
+        scaleFactor = BLTheme.Focus.cardScale
         let longpress = UILongPressGestureRecognizer(target: self, action: #selector(actionLongPress(sender:)))
         addGestureRecognizer(longpress)
 
         contentView.addSubview(imageView)
         imageView.snp.makeConstraints { make in
-            make.leading.equalToSuperview()
-            make.trailing.equalToSuperview()
-            make.top.equalToSuperview()
-            make.height.equalTo(imageView.snp.width).multipliedBy(9.0 / 16)
+            make.leading.trailing.top.equalToSuperview()
+            make.height.equalTo(imageView.snp.width).dividedBy(BLTheme.Layout.mediaAspectRatio)
         }
-        imageView.layer.cornerRadius = 12
+        imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
         imageView.clipsToBounds = true
         imageView.contentMode = .scaleAspectFill
+        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
 
         contentView.addSubview(overlayView)
         overlayView.snp.makeConstraints { make in
-            make.leading.equalTo(imageView.snp.leading)
-            make.trailing.equalTo(imageView.snp.trailing)
-            make.bottom.equalTo(imageView.snp.bottom)
-            make.top.equalTo(imageView.snp.top)
+            make.edges.equalTo(imageView)
         }
-        overlayView.layer.cornerRadius = imageView.layer.cornerRadius
+        overlayView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
         overlayView.clipsToBounds = true
 
         contentView.addSubview(infoView)
         infoView.snp.makeConstraints { make in
             make.leading.trailing.bottom.equalToSuperview()
-            make.top.equalTo(imageView.snp.bottom).offset(8)
+            make.top.equalTo(imageView.snp.bottom).offset(12)
         }
 
         let hStackView = UIStackView()
@@ -65,11 +65,11 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
         }
 
         hStackView.alignment = .top
-        hStackView.spacing = 10
+        hStackView.spacing = 12
         avatarView.backgroundColor = .clear
         avatarView.snp.makeConstraints { make in
             make.width.equalTo(avatarView.snp.height)
-            make.height.equalTo(stackView.snp.height).multipliedBy(0.7)
+            make.height.equalTo(stackView.snp.height).multipliedBy(0.72)
         }
         stackView.setContentHuggingPriority(.required, for: .vertical)
         avatarView.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -83,15 +83,22 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
         stackView.alignment = .leading
         stackView.spacing = 6
         stackView.setContentHuggingPriority(.required, for: .vertical)
+
         titleLabel.holdScrolling = true
+        titleLabel.textColor = BLTheme.Color.primaryText
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.setContentHuggingPriority(.required, for: .vertical)
         titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         titleLabel.fadeLength = 60
+
+        upLabel.textColor = BLTheme.Color.secondaryText
+        upLabel.adjustsFontForContentSizeCategory = true
+        upLabel.lineBreakMode = .byTruncatingTail
         upLabel.setContentHuggingPriority(.required, for: .vertical)
         upLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-        upLabel.textColor = UIColor(named: "titleColor")
-        upLabel.adjustsFontSizeToFitWidth = true
-        upLabel.minimumScaleFactor = 0.1
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
     func setup(data: any DisplayData) {
@@ -102,7 +109,10 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
         } else {
             overlayView.isHidden = true
         }
-        upLabel.text = [data.ownerName, data.date].compactMap({ $0 }).joined(separator: " · ")
+        let metaText = [data.ownerName, data.date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        upLabel.text = metaText
+        accessibilityLabel = [data.title, metaText].filter { !$0.isEmpty }.joined(separator: "，")
+
         let cover = data.pic.flatMap { url in
             url.scheme == nil ? URL(string: "https:\(url.absoluteString)") : url
         }
@@ -162,7 +172,7 @@ extension FeedDisplayStyle {
     var fractionalWidth: CGFloat {
         switch self {
         case .large, .sideBar:
-            return 0.33
+            return 1.0 / 3.0
         case .normal:
             return 0.25
         }
@@ -182,31 +192,29 @@ extension FeedDisplayStyle {
     var heightEstimated: CGFloat {
         switch self {
         case .large:
-            return 516
+            return 440
         case .normal, .sideBar:
-            return 380
+            return 350
         }
     }
 
     var titleFont: UIFont {
         switch self {
         case .large:
-            return UIFont.preferredFont(forTextStyle: .headline)
+            return BLTheme.Typography.cardTitleLarge
         case .normal:
-            return UIFont.systemFont(ofSize: 30, weight: .semibold)
+            return BLTheme.Typography.cardTitle
         case .sideBar:
-            return UIFont.systemFont(ofSize: 26, weight: .semibold)
+            return BLTheme.Typography.cardTitleCompact
         }
     }
 
     var upFont: UIFont {
         switch self {
         case .large:
-            return UIFont.preferredFont(forTextStyle: .footnote)
-        case .normal:
-            return UIFont.systemFont(ofSize: 24)
-        case .sideBar:
-            return UIFont.systemFont(ofSize: 20, weight: .semibold)
+            return BLTheme.Typography.subtitle
+        case .normal, .sideBar:
+            return BLTheme.Typography.caption
         }
     }
 }

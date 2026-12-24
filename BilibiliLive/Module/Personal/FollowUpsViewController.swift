@@ -44,12 +44,11 @@ class FollowUpsViewController: UIViewController {
     }
 
     private func makeGridLayoutSection() -> NSCollectionLayoutSection {
-        let heightDimension = NSCollectionLayoutDimension.estimated(200)
+        let heightDimension = NSCollectionLayoutDimension.estimated(168)
         let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-            widthDimension: .fractionalWidth(0.33),
+            widthDimension: .fractionalWidth(1.0 / 3.0),
             heightDimension: heightDimension
         ))
-        item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 30)
         let group = NSCollectionLayoutGroup.horizontal(
             layoutSize: NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
@@ -58,13 +57,16 @@ class FollowUpsViewController: UIViewController {
             repeatingSubitem: item,
             count: 3
         )
-        let vSpacing: CGFloat = 16
-        let baseSpacing: CGFloat = 30
-        group.edgeSpacing = NSCollectionLayoutEdgeSpacing(leading: .fixed(baseSpacing), top: .fixed(vSpacing), trailing: .fixed(0), bottom: .fixed(vSpacing))
+        group.interItemSpacing = .fixed(BLTheme.Spacing.gridColumnGapCompact)
         let section = NSCollectionLayoutSection(group: group)
-        if baseSpacing > 0 {
-            section.contentInsets = NSDirectionalEdgeInsets(top: baseSpacing, leading: 0, bottom: 0, trailing: 0)
-        }
+        section.interGroupSpacing = BLTheme.Spacing.gridRowGapCompact
+        let isSidebarEmbedded = parent is PersonalViewController
+        section.contentInsets = NSDirectionalEdgeInsets(
+            top: isSidebarEmbedded ? 16 : 24,
+            leading: isSidebarEmbedded ? BLTheme.Layout.sidebarContentGap : 0,
+            bottom: BLTheme.Spacing.screenVertical,
+            trailing: 0
+        )
 
         return section
     }
@@ -80,7 +82,10 @@ extension FollowUpsViewController: UICollectionViewDataSource {
         let data = follows[indexPath.item]
         cell.nameLabel.text = data.uname
         cell.despLabel.text = data.sign
-        cell.imageView.kf.setImage(with: data.face, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))), .processor(RoundCornerImageProcessor(radius: .widthFraction(0.5))), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
+        cell.accessibilityLabel = [data.uname, data.sign].filter { !$0.isEmpty }.joined(separator: "，")
+        let processor = DownsamplingImageProcessor(size: CGSize(width: 120, height: 120))
+            .append(another: RoundCornerImageProcessor(radius: .widthFraction(0.5)))
+        cell.imageView.kf.setImage(with: data.face, options: [.processor(processor), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
         return cell
     }
 }
@@ -120,35 +125,37 @@ class UpCell: BLControlCollectionViewCell {
 
     override func setup() {
         super.setup()
-        scaleFactor = 1.05
+        scaleFactor = BLTheme.Focus.rowScale
         contentView.addSubview(imageView)
         contentView.addSubview(nameLabel)
         contentView.addSubview(despLabel)
         nameLabel.holdScrolling = true
         imageView.snp.makeConstraints { make in
-            make.leading.top.equalToSuperview().offset(30)
-            make.bottom.equalToSuperview().offset(-30)
+            make.leading.top.equalToSuperview().offset(24)
+            make.bottom.equalToSuperview().offset(-24)
             make.width.equalTo(imageView.snp.height)
-            make.width.equalTo(80)
+            make.width.equalTo(84)
         }
 
         nameLabel.snp.makeConstraints { make in
             make.leading.equalTo(imageView.snp.trailing).offset(20)
             make.trailing.equalToSuperview().inset(24)
-            make.top.equalToSuperview().offset(30)
+            make.top.equalTo(imageView).offset(4)
         }
 
         despLabel.snp.makeConstraints { make in
-            make.leading.equalTo(nameLabel.snp.leading)
-            make.top.equalTo(nameLabel.snp.bottom).offset(20)
+            make.leading.equalTo(nameLabel)
+            make.top.equalTo(nameLabel.snp.bottom).offset(10)
             make.trailing.equalTo(nameLabel)
+            make.bottom.lessThanOrEqualToSuperview().inset(20)
         }
 
-        nameLabel.font = UIFont.systemFont(ofSize: 30, weight: .semibold)
-        nameLabel.textColor = .label
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitle, to: nameLabel, color: BLTheme.Color.primaryText)
         nameLabel.fadeLength = 60
-        despLabel.font = UIFont.systemFont(ofSize: 20, weight: .regular)
-        despLabel.textColor = .secondaryLabel
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: despLabel, color: BLTheme.Color.secondaryText)
+        despLabel.numberOfLines = 2
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {

@@ -112,8 +112,11 @@ class SearchResultViewController: UIViewController {
 extension SearchResultViewController {
     private func createLayout() -> UICollectionViewLayout {
         let sectionProvider = { [self]
-            (sectionIndex: Int, layoutEnvironment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? in
+            (sectionIndex: Int, _: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? in
                 let sectionIdentifier = dataSource.snapshot().sectionIdentifiers[sectionIndex]
+                let colGap: CGFloat = Settings.displayStyle == .large
+                    ? BLTheme.Spacing.gridColumnGapLarge
+                    : BLTheme.Spacing.gridColumnGap
 
                 let section: NSCollectionLayoutSection
                 if sectionIdentifier.scrollingBehavior == .none {
@@ -122,27 +125,29 @@ extension SearchResultViewController {
                     let itemSize = NSCollectionLayoutSize(widthDimension: sectionIdentifier.width,
                                                           heightDimension: .fractionalHeight(1))
                     let item = NSCollectionLayoutItem(layoutSize: itemSize)
-                    let hSpacing: CGFloat = Settings.displayStyle == .large ? 35 : 30
-                    item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: hSpacing, bottom: 0, trailing: hSpacing)
-                    let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
-                    group.edgeSpacing = .init(leading: .fixed(0), top: .fixed(40), trailing: .fixed(0), bottom: .fixed(-60))
+                    let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize,
+                                                                   repeatingSubitem: item,
+                                                                   count: Settings.displayStyle.feedColCount)
+                    group.interItemSpacing = .fixed(colGap)
                     section = NSCollectionLayoutSection(group: group)
+                    section.interGroupSpacing = BLTheme.Spacing.gridRowGap
                 } else {
                     let groupSize = NSCollectionLayoutSize(widthDimension: sectionIdentifier.width,
                                                            heightDimension: sectionIdentifier.height)
                     let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
                                                           heightDimension: .fractionalHeight(1))
                     let item = NSCollectionLayoutItem(layoutSize: itemSize)
-                    let hSpacing: CGFloat = Settings.displayStyle == .large ? 35 : 30
-                    item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: hSpacing, bottom: 0, trailing: hSpacing)
                     let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
-                    group.edgeSpacing = .init(leading: .fixed(0), top: .fixed(40), trailing: .fixed(0), bottom: .fixed(0))
                     section = NSCollectionLayoutSection(group: group)
+                    section.interGroupSpacing = colGap
                     section.orthogonalScrollingBehavior = sectionIdentifier.scrollingBehavior
                 }
 
+                section.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 0, bottom: 20, trailing: 0)
+                section.supplementariesFollowContentInsets = true
+
                 let titleSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
-                                                       heightDimension: .estimated(44))
+                                                       heightDimension: .estimated(56))
                 let titleSupplementary = NSCollectionLayoutBoundarySupplementaryItem(
                     layoutSize: titleSize,
                     elementKind: FavoriteViewController.titleElementKind,
@@ -153,7 +158,7 @@ extension SearchResultViewController {
         }
 
         let config = UICollectionViewCompositionalLayoutConfiguration()
-        config.interSectionSpacing = 20
+        config.interSectionSpacing = BLTheme.Spacing.sectionGap
 
         let layout = UICollectionViewCompositionalLayout(
             sectionProvider: sectionProvider, configuration: config
@@ -168,7 +173,10 @@ extension SearchResultViewController {
         let userCell = UICollectionView.CellRegistration<UpCell, SearchResult.User> {
             $0.nameLabel.text = $2.uname
             $0.despLabel.text = $2.usign
-            $0.imageView.kf.setImage(with: $2.upic.addSchemeIfNeed(), options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))), .processor(RoundCornerImageProcessor(radius: .widthFraction(0.5))), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
+            $0.accessibilityLabel = [$2.uname, $2.usign].filter { !$0.isEmpty }.joined(separator: "，")
+            let processor = DownsamplingImageProcessor(size: CGSize(width: 120, height: 120))
+                .append(another: RoundCornerImageProcessor(radius: .widthFraction(0.5)))
+            $0.imageView.kf.setImage(with: $2.upic.addSchemeIfNeed(), options: [.processor(processor), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
         }
         dataSource = UICollectionViewDiffableDataSource<SearchList, Item>(collectionView: collectionView) {
             collectionView, indexPath, item in
@@ -207,10 +215,10 @@ extension SearchResultViewController: UICollectionViewDelegate {
         guard let data = dataSource.itemIdentifier(for: indexPath) else { return }
         switch data {
         case let .video(data):
-            let detailVC = VideoDetailViewController.create(aid: data.aid, cid: 0)
+            let detailVC = VideoDetailViewController.create(aid: data.aid, cid: 0, preview: data)
             detailVC.present(from: self)
         case let .bangumi(data):
-            let detailVC = VideoDetailViewController.create(seasonId: data.season_id)
+            let detailVC = VideoDetailViewController.create(seasonId: data.season_id, preview: data)
             detailVC.present(from: self)
         case let .user(data):
             let upSpaceVC = UpSpaceViewController()

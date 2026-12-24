@@ -41,9 +41,9 @@ class SegmentViewController: UIViewController, BLTabBarContentVCProtocol {
 
         view.addSubview(segmentedControl)
         segmentedControl.snp.makeConstraints { make in
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
+            make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(16)
             make.centerX.equalToSuperview()
-            make.width.lessThanOrEqualToSuperview().inset(40)
+            make.width.lessThanOrEqualToSuperview().inset(BLTheme.Spacing.screenHorizontal)
         }
 
         let leftFocusGuide = UIFocusGuide()
@@ -66,7 +66,7 @@ class SegmentViewController: UIViewController, BLTabBarContentVCProtocol {
 
         view.addSubview(contentView)
         contentView.snp.makeConstraints { make in
-            make.top.equalTo(segmentedControl.snp.bottom)
+            make.top.equalTo(segmentedControl.snp.bottom).offset(12)
             make.left.right.bottom.equalToSuperview()
         }
 

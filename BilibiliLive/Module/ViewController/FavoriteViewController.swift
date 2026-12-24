@@ -65,9 +65,9 @@ class FavoriteVideoContentViewController: StandardVideoCollectionViewController<
 
     override func goDetail(with record: FavData) {
         if let seasonId = record.ogv?.season_id {
-            VideoDetailViewController.create(seasonId: seasonId).present(from: self)
+            VideoDetailViewController.create(seasonId: seasonId, preview: record).present(from: self)
         } else {
-            let vc = VideoDetailViewController.create(aid: record.id, cid: 0)
+            let vc = VideoDetailViewController.create(aid: record.id, cid: 0, preview: record)
             vc.present(from: UIViewController.topMostViewController())
         }
     }

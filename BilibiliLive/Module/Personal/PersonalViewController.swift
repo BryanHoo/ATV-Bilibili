@@ -27,11 +27,7 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol {
     private let contentView = UIView()
 
     private let leftCollectionView: UICollectionView = {
-        let layout = UICollectionViewFlowLayout()
-        layout.minimumLineSpacing = 12
-        layout.itemSize = CGSize(width: 400, height: 66)
-        layout.sectionInset = UIEdgeInsets(top: 12, left: 20, bottom: 24, right: 20)
-        let collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        let collectionView = UICollectionView(frame: .zero, collectionViewLayout: BLTheme.Layout.makeSidebarLayout())
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.backgroundColor = .clear
         return collectionView
@@ -146,27 +142,27 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol {
 
         // 头像和账号操作共用一个系统按钮，避免同一入口出现两个焦点。
         profileButton.contentHorizontalAlignment = .leading
-        profileButton.titleFont = .systemFont(ofSize: 32, weight: .semibold)
+        profileButton.titleFont = BLTheme.Typography.sidebarTitleSelected
         profileButton.configuration?.titleLineBreakMode = .byTruncatingTail
         profileButton.configuration?.titleAlignment = .leading
         profileButton.configuration?.subtitle = "切换或添加账号"
-        profileButton.configuration?.contentInsets = .init(top: 12, leading: 116, bottom: 12, trailing: 24)
+        profileButton.configuration?.contentInsets = .init(top: 12, leading: 112, bottom: 12, trailing: 24)
         profileButton.onPrimaryAction = { [weak self] _ in
             let controller = AccountSwitcherViewController()
             controller.modalPresentationStyle = .overFullScreen
             self?.present(controller, animated: true)
         }
         profileButton.snp.makeConstraints { make in
-            make.leading.equalTo(view.safeAreaLayoutGuide)
-            make.top.equalTo(view.safeAreaLayoutGuide).offset(12)
-            make.width.equalTo(400)
+            make.leading.equalTo(view.safeAreaLayoutGuide).offset(BLTheme.Layout.sidebarHorizontalPadding)
+            make.top.equalTo(view.safeAreaLayoutGuide).offset(16)
+            make.width.equalTo(BLTheme.Layout.sidebarWidth - BLTheme.Layout.sidebarHorizontalPadding * 2)
             make.height.equalTo(112)
         }
 
         avatarImageView.contentMode = .scaleAspectFill
         avatarImageView.clipsToBounds = true
         avatarImageView.layer.cornerRadius = 40
-        avatarImageView.tintColor = .secondaryLabel
+        avatarImageView.tintColor = BLTheme.Color.secondaryText
         profileButton.addSubview(avatarImageView)
         avatarImageView.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(16)
@@ -175,14 +171,14 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol {
         }
 
         leftCollectionView.snp.makeConstraints { make in
-            make.leading.trailing.equalTo(profileButton).inset(-20)
-            make.top.equalTo(profileButton.snp.bottom).offset(16)
+            make.leading.equalTo(view.safeAreaLayoutGuide)
+            make.top.equalTo(profileButton.snp.bottom).offset(12)
+            make.width.equalTo(BLTheme.Layout.sidebarWidth)
             make.bottom.equalToSuperview()
         }
         contentView.snp.makeConstraints { make in
-            make.leading.equalTo(leftCollectionView.snp.trailing).offset(8)
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
-            make.trailing.bottom.equalToSuperview()
+            make.leading.equalTo(leftCollectionView.snp.trailing)
+            make.top.trailing.bottom.equalToSuperview()
         }
     }
 }
@@ -226,7 +222,8 @@ class EmptyViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let label = UILabel()
-        label.text = "Nothing Here"
+        label.text = "暂无内容"
+        BLTheme.Typography.apply(BLTheme.Typography.bodyMedium, to: label, color: BLTheme.Color.secondaryText)
         view.addSubview(label)
         label.makeConstraintsBindToCenterOfSuperview()
     }

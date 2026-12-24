@@ -36,54 +36,52 @@ class UpSpaceTitleSupplementaryView: UICollectionReusableView {
         addSubview(imageView)
         addSubview(nameLabel)
         addSubview(despLabel)
-        addSubview(followButton)
-        addSubview(blockButton)
-        addSubview(sortButton)
+
+        let actionsStack = UIStackView(arrangedSubviews: [sortButton, followButton, blockButton])
+        actionsStack.axis = .horizontal
+        actionsStack.alignment = .center
+        actionsStack.spacing = 16
+        addSubview(actionsStack)
         addLayoutGuide(focusGuide)
 
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.layer.cornerRadius = 52
+        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
+
         imageView.snp.makeConstraints { make in
-            make.leading.equalToSuperview().offset(30)
-            make.top.equalToSuperview()
-            make.bottom.equalToSuperview().offset(-30)
-            make.width.equalTo(imageView.snp.height)
-            make.width.equalTo(110)
+            make.leading.equalToSuperview()
+            make.top.equalToSuperview().offset(8)
+            make.bottom.equalToSuperview().offset(-24)
+            make.size.equalTo(104)
         }
 
         nameLabel.snp.makeConstraints { make in
-            make.top.equalToSuperview().offset(5)
-            make.leading.equalTo(imageView.snp.trailing).offset(20)
+            make.top.equalTo(imageView).offset(6)
+            make.leading.equalTo(imageView.snp.trailing).offset(24)
+            make.trailing.lessThanOrEqualTo(actionsStack.snp.leading).offset(-32)
         }
 
         despLabel.snp.makeConstraints { make in
-            make.leading.equalTo(nameLabel.snp.leading)
-            make.top.equalTo(nameLabel.snp.bottom).offset(20)
-            make.trailing.lessThanOrEqualTo(sortButton.snp.leading).offset(-40)
+            make.leading.equalTo(nameLabel)
+            make.top.equalTo(nameLabel.snp.bottom).offset(12)
+            make.trailing.lessThanOrEqualTo(actionsStack.snp.leading).offset(-32)
         }
 
-        blockButton.snp.makeConstraints { make in
-            make.trailing.equalToSuperview().offset(-30)
-            make.centerY.equalToSuperview()
-            make.width.equalTo(blockButton.snp.height).multipliedBy(20.5 / 18.0)
-            make.height.equalTo(80)
+        actionsStack.snp.makeConstraints { make in
+            make.trailing.equalToSuperview()
+            make.centerY.equalTo(imageView)
         }
 
-        followButton.snp.makeConstraints { make in
-            make.trailing.equalTo(blockButton.snp.leading).offset(-20)
-            make.centerY.equalToSuperview()
-            make.width.equalTo(followButton.snp.height).multipliedBy(20.5 / 18.0)
-            make.height.equalTo(80)
+        for button in [sortButton, followButton, blockButton] {
+            button.snp.makeConstraints { make in
+                make.width.equalTo(88)
+                make.height.equalTo(76)
+            }
         }
 
-        sortButton.snp.makeConstraints { make in
-            make.trailing.equalTo(followButton.snp.leading).offset(-20)
-            make.centerY.equalToSuperview()
-            make.width.equalTo(sortButton.snp.height).multipliedBy(20.5 / 18.0)
-            make.height.equalTo(80)
-        }
-
-        nameLabel.font = UIFont.systemFont(ofSize: 30, weight: .semibold)
-        despLabel.font = UIFont.systemFont(ofSize: 23, weight: .regular)
-        despLabel.textColor = UIColor(named: "titleColor")
+        BLTheme.Typography.apply(BLTheme.Typography.sectionTitle, to: nameLabel, color: BLTheme.Color.primaryText)
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: despLabel, color: BLTheme.Color.secondaryText)
         despLabel.numberOfLines = 2
 
         followButton.accessibilityLabel = "关注"
@@ -111,8 +109,8 @@ class UpSpaceTitleSupplementaryView: UICollectionReusableView {
         focusGuide.preferredFocusEnvironments = [sortButton, followButton, blockButton]
         focusGuide.snp.makeConstraints { make in
             make.leading.equalToSuperview()
-            make.top.bottom.equalTo(sortButton)
-            make.trailing.equalTo(sortButton.snp.leading)
+            make.top.bottom.equalTo(actionsStack)
+            make.trailing.equalTo(actionsStack.snp.leading)
         }
     }
 

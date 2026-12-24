@@ -55,7 +55,7 @@ class VideoDetailViewController: UIViewController {
     @IBOutlet var ugcLabel: UILabel!
     @IBOutlet var ugcView: UIView!
 
-    private var loadingView = UIActivityIndicatorView()
+    private var previewData: (any DisplayData)?
 
     private var pageCollectionViewTopToTitleConstraint: Constraint?
     private var pageCollectionViewTopToRangeConstraint: Constraint?
@@ -102,23 +102,26 @@ class VideoDetailViewController: UIViewController {
 
     private var subscriptions = [AnyCancellable]()
 
-    static func create(aid: Int, cid: Int?, epid: Int? = nil) -> VideoDetailViewController {
+    static func create(aid: Int, cid: Int?, epid: Int? = nil, preview: (any DisplayData)? = nil) -> VideoDetailViewController {
         let vc = UIStoryboard(name: "Main", bundle: .main).instantiateViewController(identifier: String(describing: self)) as! VideoDetailViewController
         vc.aid = aid
         vc.cid = cid ?? 0
         vc.epid = epid ?? 0
+        vc.previewData = preview
         return vc
     }
 
-    static func create(epid: Int) -> VideoDetailViewController {
+    static func create(epid: Int, preview: (any DisplayData)? = nil) -> VideoDetailViewController {
         let vc = UIStoryboard(name: "Main", bundle: .main).instantiateViewController(identifier: String(describing: self)) as! VideoDetailViewController
         vc.epid = epid
+        vc.previewData = preview
         return vc
     }
 
-    static func create(seasonId: Int) -> VideoDetailViewController {
+    static func create(seasonId: Int, preview: (any DisplayData)? = nil) -> VideoDetailViewController {
         let vc = UIStoryboard(name: "Main", bundle: .main).instantiateViewController(identifier: String(describing: self)) as! VideoDetailViewController
         vc.seasonId = seasonId
+        vc.previewData = preview
         return vc
     }
 
@@ -130,11 +133,14 @@ class VideoDetailViewController: UIViewController {
         likeButton.accessibilityLabel = "点赞"
         coinButton.accessibilityLabel = "投币"
         favButton.accessibilityLabel = "收藏"
+        configureTheme()
 
         pageCollectionView.register(BLTextOnlyCollectionViewCell.self, forCellWithReuseIdentifier: String(describing: BLTextOnlyCollectionViewCell.self))
         pageCollectionView.collectionViewLayout = makePageCollectionViewLayout()
         pageCollectionView.clipsToBounds = false
         // Lets a focused comment card's shadow spill past the row.
+        replysCollectionView.register(ReplyCell.self, forCellWithReuseIdentifier: ReplyCell.identifier)
+        replysCollectionView.collectionViewLayout = makeReplyCollectionViewLayout()
         replysCollectionView.clipsToBounds = false
         setupPageRangeCollectionView()
         recommandCollectionView.register(RelatedVideoCell.self, forCellWithReuseIdentifier: String(describing: RelatedVideoCell.self))
@@ -172,12 +178,36 @@ class VideoDetailViewController: UIViewController {
             self?.view.setNeedsLayout()
         }.store(in: &subscriptions)
 
-        Task { await fetchData(loadPlayerInfo: !startsPlaybackImmediately) }
+        // 首帧前同步填充列表已有的封面/标题/UP主缓存，直接进入详情界面而不展示 loading 转圈。
+        applyPreviewState()
+
+        Task { await fetchData(loadPlayerInfo: !startsPlaybackImmediately, resetPreview: false) }
     }
 
     override var preferredFocusEnvironments: [UIFocusEnvironment] {
         guard let playButton else { return super.preferredFocusEnvironments }
         return [playButton]
+    }
+
+    private func configureTheme() {
+        view.backgroundColor = BLTheme.Color.canvasBackground
+        backgroundImageView.contentMode = .scaleAspectFill
+        coverImageView.contentMode = .scaleAspectFill
+        coverImageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
+        coverImageView.clipsToBounds = true
+        coverImageView.backgroundColor = BLTheme.Color.mediaPlaceholder
+
+        // 播放是详情页唯一主 CTA，使用 prominentGlass 与次级互动按钮拉开层级。
+        playButton.style = .prominentGlass
+
+        BLTheme.Typography.apply(BLTheme.Typography.heroTitle, to: titleLabel, color: BLTheme.Color.primaryText)
+        BLTheme.Typography.apply(BLTheme.Typography.sectionTitle, to: ugcLabel, color: BLTheme.Color.primaryText)
+
+        for label in [durationLabel, playCountLabel, danmakuLabel, uploadTimeLabel, bvidLabel, followersLabel] {
+            if let label {
+                BLTheme.Typography.apply(BLTheme.Typography.captionMono, to: label, color: BLTheme.Color.secondaryText)
+            }
+        }
     }
 
     private func updatePlayProgressIfNeeded(progress: BangumiInfo.UserStatus.Progress?, episode: BangumiInfo.Episode) {
@@ -244,13 +274,95 @@ class VideoDetailViewController: UIViewController {
         }
     }
 
-    private func setupLoading() {
-        effectContainerView.isHidden = true
-        view.addSubview(loadingView)
-        loadingView.color = .white
-        loadingView.style = .large
-        loadingView.startAnimating()
-        loadingView.makeConstraintsBindToCenterOfSuperview()
+    private var metadataFadeViews: [UIView] {
+        [followersLabel, durationLabel?.superview, playCountLabel?.superview?.superview, followButton].compactMap { $0 }
+    }
+
+    private func applyPreviewState() {
+        effectContainerView.isHidden = false
+        pageView.isHidden = true
+        setPageRangeCollectionViewHidden(true)
+        ugcView.isHidden = true
+        recommandCollectionView.superview?.isHidden = true
+        replysCollectionView.superview?.isHidden = true
+
+        // 清空 Storyboard 占位文案并先隐藏待接口补全的统计项，避免闪现假数据。
+        for view in metadataFadeViews {
+            view.alpha = 0
+        }
+        followersLabel.text = nil
+        durationLabel.text = nil
+        playCountLabel.text = nil
+        danmakuLabel.text = nil
+        uploadTimeLabel.text = nil
+        bvidLabel.text = nil
+        noteView.label.text = nil
+        playButton.title = "播放"
+        likeButton.title = "点赞"
+        coinButton.title = "投币"
+        favButton.title = "收藏"
+        likeButton.isOn = false
+        coinButton.isOn = false
+        favButton.isOn = false
+        dislikeButton.isOn = false
+        followButton.isOn = false
+
+        guard let preview = previewData else {
+            titleLabel.text = nil
+            upButton.title = nil
+            avatarImageView.image = nil
+            coverImageView.image = nil
+            backgroundImageView.image = nil
+            backgroundImageView.alpha = 0
+            scrollView.alpha = 0
+            return
+        }
+
+        scrollView.alpha = 1
+        titleLabel.text = preview.title
+        upButton.title = preview.ownerName
+        upButton.isHidden = preview.ownerName.isEmpty
+
+        let cover = preview.pic.flatMap { url in
+            url.scheme == nil ? URL(string: "https:\(url.absoluteString)") : url
+        }
+        // 列表页已将 360x202 封面缓存在内存中，同步命中可直接作为首帧封面与模糊底图。
+        let thumbProcessor = DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))
+        let cachedCover = cover.flatMap {
+            ImageCache.default.retrieveImageInMemoryCache(forKey: $0.cacheKey, options: [.processor(thumbProcessor)])
+        }
+        if let cachedCover {
+            coverImageView.image = cachedCover
+            backgroundImageView.image = cachedCover
+            backgroundImageView.alpha = 1
+        } else {
+            coverImageView.image = nil
+            backgroundImageView.image = nil
+            backgroundImageView.alpha = 0
+        }
+        if let cover {
+            coverImageView.kf.setImage(with: cover, placeholder: cachedCover, options: [.keepCurrentImageWhileLoading])
+            if cachedCover == nil {
+                backgroundImageView.kf.setImage(with: cover) { [weak self] result in
+                    guard case .success = result else { return }
+                    let duration = UIAccessibility.isReduceMotionEnabled ? 0 : 0.2
+                    UIView.animate(withDuration: duration) {
+                        self?.backgroundImageView.alpha = 1
+                    }
+                }
+            }
+        }
+
+        let avatar = preview.avatar(size: 240)
+        let avatarProcessor = DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))
+            .append(another: RoundCornerImageProcessor(radius: .widthFraction(0.5)))
+        let cachedAvatar = avatar.flatMap {
+            ImageCache.default.retrieveImageInMemoryCache(forKey: $0.cacheKey, options: [.processor(avatarProcessor)])
+        }
+        avatarImageView.image = cachedAvatar
+        if cachedAvatar == nil, let avatar {
+            avatarImageView.kf.setImage(with: avatar, options: [.processor(avatarProcessor), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
+        }
     }
 
     func present(from vc: UIViewController, direatlyEnterVideo: Bool = Settings.direatlyEnterVideo) {
@@ -275,16 +387,14 @@ class VideoDetailViewController: UIViewController {
         present(alertVC, animated: true, completion: nil)
     }
 
-    private func fetchData(loadPlayerInfo: Bool = true) async {
+    private func fetchData(loadPlayerInfo: Bool = true, resetPreview: Bool = true) async {
         initialPlayerInfo = nil
         scrollView.setContentOffset(.zero, animated: false)
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
-        backgroundImageView.alpha = 0
-        setupLoading()
-        pageView.isHidden = true
-        setPageRangeCollectionViewHidden(true)
-        ugcView.isHidden = true
+        if resetPreview {
+            applyPreviewState()
+        }
         do {
             if seasonId > 0 {
                 isBangumi = true
@@ -355,6 +465,7 @@ class VideoDetailViewController: UIViewController {
 
         WebRequest.requestReplys(aid: aid) { [weak self] replys in
             self?.replys = replys
+            self?.replysCollectionView.superview?.isHidden = replys.replies?.isEmpty ?? true
             self?.replysCollectionView.reloadData()
         }
 
@@ -426,6 +537,7 @@ class VideoDetailViewController: UIViewController {
         durationLabel.text = data.View.durationString
         titleLabel.text = data.title
         upButton.title = data.ownerName
+        upButton.isHidden = false
         followButton.isOn = data.Card.following
 
         // 更新播放按钮标题
@@ -437,10 +549,16 @@ class VideoDetailViewController: UIViewController {
             }
         }
 
-        avatarImageView.kf.setImage(with: data.avatar(size: 240), options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))), .processor(RoundCornerImageProcessor(radius: .widthFraction(0.5))), .cacheSerializer(FormatIndicatedCacheSerializer.png)])
+        let avatarProcessor = DownsamplingImageProcessor(size: CGSize(width: 80, height: 80))
+            .append(another: RoundCornerImageProcessor(radius: .widthFraction(0.5)))
+        avatarImageView.kf.setImage(
+            with: data.avatar(size: 240),
+            placeholder: avatarImageView.image,
+            options: [.processor(avatarProcessor), .cacheSerializer(FormatIndicatedCacheSerializer.png), .keepCurrentImageWhileLoading]
+        )
 
-        coverImageView.kf.setImage(with: data.pic)
-        backgroundImageView.kf.setImage(with: data.pic)
+        coverImageView.kf.setImage(with: data.pic, placeholder: coverImageView.image, options: [.keepCurrentImageWhileLoading])
+        backgroundImageView.kf.setImage(with: data.pic, placeholder: backgroundImageView.image, options: [.keepCurrentImageWhileLoading])
         recommandCollectionView.superview?.isHidden = data.Related.count == 0
 
         var notes = [String]()
@@ -464,12 +582,16 @@ class VideoDetailViewController: UIViewController {
                 cid = pages.first?.cid ?? 0
             }
         }
-        loadingView.stopAnimating()
-        loadingView.removeFromSuperview()
         effectContainerView.isHidden = false
-        UIView.animate(withDuration: 0.25) {
+        let duration = UIAccessibility.isReduceMotionEnabled ? 0 : 0.2
+        UIView.animate(withDuration: duration) {
             self.backgroundImageView.alpha = 1
+            self.scrollView.alpha = 1
+            for view in self.metadataFadeViews {
+                view.alpha = 1
+            }
         }
+        setNeedsFocusUpdate()
 
         if let season = data.View.ugc_season {
             if season.sections.count > 1 {
@@ -633,9 +755,10 @@ extension VideoDetailViewController: UICollectionViewDelegate {
             if Settings.showRelatedVideoInCurrentVC {
                 aid = video.aid
                 cid = video.cid
+                previewData = video
                 Task { await fetchData() }
             } else {
-                let detailVC = VideoDetailViewController.create(aid: video.aid, cid: video.cid)
+                let detailVC = VideoDetailViewController.create(aid: video.aid, cid: video.cid, preview: video)
                 detailVC.present(from: self)
             }
         case recommandCollectionView:
@@ -643,9 +766,10 @@ extension VideoDetailViewController: UICollectionViewDelegate {
                 if Settings.showRelatedVideoInCurrentVC {
                     aid = video.aid
                     cid = video.cid
+                    previewData = video
                     Task { await fetchData() }
                 } else {
-                    let detailVC = VideoDetailViewController.create(aid: video.aid, cid: video.cid)
+                    let detailVC = VideoDetailViewController.create(aid: video.aid, cid: video.cid, preview: video)
                     detailVC.present(from: self)
                 }
             }
@@ -707,19 +831,10 @@ extension VideoDetailViewController: UICollectionViewDataSource {
     }
 }
 
-class BLCardView: TVCardView {
-    override func didMoveToSuperview() {
-        super.didMoveToSuperview()
-        subviews.first?.subviews.first?.subviews.last?.subviews.first?.subviews.first?.layer.cornerRadius = 12
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        cardBackgroundColor = UIColor(named: "bgColor")
-    }
-}
-
 extension VideoDetailViewController {
+    /// 与 Storyboard 详情页安全区内缩对齐（tvOS 80pt 安全区 + 56pt = 136pt）。
+    private static let detailSectionHorizontalInset: CGFloat = 56
+
     func makePageCollectionViewLayout() -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout {
             _, _ in
@@ -729,9 +844,9 @@ extension VideoDetailViewController {
             let groupSize = NSCollectionLayoutSize(widthDimension: .absolute(270), heightDimension: .absolute(120))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = .init(top: 0, leading: 56, bottom: 0, trailing: 56)
+            section.contentInsets = .init(top: 0, leading: Self.detailSectionHorizontalInset, bottom: 0, trailing: Self.detailSectionHorizontalInset)
             section.orthogonalScrollingBehavior = .continuous
-            section.interGroupSpacing = 40
+            section.interGroupSpacing = BLTheme.Spacing.gridColumnGap
             return section
         }
     }
@@ -745,9 +860,9 @@ extension VideoDetailViewController {
             let groupSize = NSCollectionLayoutSize(widthDimension: .absolute(200), heightDimension: .fractionalHeight(1))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = .init(top: 0, leading: 56, bottom: 0, trailing: 56)
+            section.contentInsets = .init(top: 0, leading: Self.detailSectionHorizontalInset, bottom: 0, trailing: Self.detailSectionHorizontalInset)
             section.orthogonalScrollingBehavior = .continuous
-            section.interGroupSpacing = 40
+            section.interGroupSpacing = BLTheme.Spacing.gridColumnGap
             return section
         }
     }
@@ -756,14 +871,31 @@ extension VideoDetailViewController {
         UICollectionViewCompositionalLayout {
             _, _ in
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
-                                                  heightDimension: .estimated(200))
+                                                  heightDimension: .estimated(240))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
-            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(0.18), heightDimension: .estimated(200))
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(0.20), heightDimension: .estimated(240))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
             let section = NSCollectionLayoutSection(group: group)
-            section.contentInsets = .init(top: 40, leading: 56, bottom: 0, trailing: 56)
+            section.contentInsets = .init(top: 28, leading: Self.detailSectionHorizontalInset, bottom: 16, trailing: Self.detailSectionHorizontalInset)
             section.orthogonalScrollingBehavior = .continuous
-            section.interGroupSpacing = 40
+            section.interGroupSpacing = BLTheme.Spacing.gridColumnGap
+            return section
+        }
+    }
+
+    func makeReplyCollectionViewLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout {
+            _, _ in
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / 3.0),
+                                                  heightDimension: .fractionalHeight(1.0))
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
+                                                   heightDimension: .absolute(320))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: 3)
+            group.interItemSpacing = .fixed(BLTheme.Spacing.gridColumnGapCompact)
+            let section = NSCollectionLayoutSection(group: group)
+            section.contentInsets = .init(top: 12, leading: Self.detailSectionHorizontalInset, bottom: 24, trailing: Self.detailSectionHorizontalInset)
+            section.interGroupSpacing = BLTheme.Spacing.gridRowGapCompact
             return section
         }
     }
@@ -772,29 +904,38 @@ extension VideoDetailViewController {
 class RelatedVideoCell: BLMotionCollectionViewCell {
     let titleLabel = MarqueeLabel()
     let imageView = UIImageView()
+
+    override var focusShadowRect: CGRect? { imageView.frame }
+
     override func setup() {
         super.setup()
+        scaleFactor = BLTheme.Focus.cardScale
         contentView.addSubview(imageView)
         contentView.addSubview(titleLabel)
         imageView.snp.makeConstraints { make in
             make.top.left.right.equalToSuperview()
-            make.width.equalTo(imageView.snp.height).multipliedBy(14.0 / 9)
+            make.height.equalTo(imageView.snp.width).dividedBy(BLTheme.Layout.mediaAspectRatio)
         }
-        imageView.layer.cornerRadius = 12
+        imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
         imageView.clipsToBounds = true
         imageView.contentMode = .scaleAspectFill
+        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
+
         titleLabel.snp.makeConstraints { make in
             make.left.right.bottom.equalToSuperview()
-            make.top.equalTo(imageView.snp.bottom).offset(6)
+            make.top.equalTo(imageView.snp.bottom).offset(10)
         }
         titleLabel.setContentHuggingPriority(.required, for: .vertical)
-        titleLabel.font = UIFont.systemFont(ofSize: 28)
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitleCompact, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.fadeLength = 60
         stopScroll()
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
     func update(data: any DisplayData) {
         titleLabel.text = data.title
+        accessibilityLabel = data.title
         imageView.kf.setImage(with: data.pic, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))), .cacheOriginalImage])
     }
 
@@ -819,41 +960,18 @@ class RelatedVideoCell: BLMotionCollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageView.kf.cancelDownloadTask()
+        imageView.image = nil
         stopScroll()
     }
 }
 
-class DetailLabel: UILabel {
-    override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-        super.didUpdateFocus(in: context, with: coordinator)
-        coordinator.addCoordinatedAnimations {
-            if self.isFocused {
-                self.backgroundColor = .white
-            } else {
-                self.backgroundColor = .clear
-            }
-        }
-    }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        isUserInteractionEnabled = true
-    }
-
-    override var canBecomeFocused: Bool {
-        return true
-    }
-
-    override func drawText(in rect: CGRect) {
-        let insets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 5)
-        super.drawText(in: rect.inset(by: insets))
-    }
-}
-
+/// 视频简介阅读区：内容层使用柔和底板与焦点高亮，不套用 Liquid Glass。
 class NoteDetailView: UIControl {
     let label = UILabel()
     var onPrimaryAction: ((NoteDetailView) -> Void)?
     private let backgroundView = UIView()
+
     init() {
         super.init(frame: .zero)
         setup()
@@ -866,33 +984,48 @@ class NoteDetailView: UIControl {
 
     func setup() {
         addSubview(backgroundView)
-        backgroundView.backgroundColor = UIColor(named: "bgColor")
-        backgroundView.layer.shadowOffset = CGSizeMake(0, 10)
-        backgroundView.layer.shadowOpacity = 0.15
-        backgroundView.layer.shadowRadius = 16.0
-        backgroundView.layer.cornerRadius = 20
-        backgroundView.layer.cornerCurve = .continuous
-        backgroundView.isHidden = !isFocused
+        backgroundView.backgroundColor = BLTheme.Color.contentCardFocusedSurface
+        backgroundView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.contentCard))
+        backgroundView.layer.shadowOffset = BLTheme.Focus.shadowOffset
+        backgroundView.layer.shadowOpacity = BLTheme.Focus.shadowOpacity
+        backgroundView.layer.shadowRadius = BLTheme.Focus.shadowRadius
+        backgroundView.alpha = 0
         backgroundView.snp.makeConstraints { make in
             make.top.bottom.equalToSuperview()
-            make.left.equalToSuperview().offset(-20)
-            make.right.equalToSuperview().offset(20)
+            make.leading.equalToSuperview().offset(-20)
+            make.trailing.equalToSuperview().offset(20)
         }
 
         addSubview(label)
         label.numberOfLines = 0
-        label.font = UIFont.systemFont(ofSize: 26)
-        label.textColor = UIColor(named: "titleColor")
+        BLTheme.Typography.apply(BLTheme.Typography.subtitle, to: label, color: BLTheme.Color.secondaryText)
         label.snp.makeConstraints { make in
             make.leading.trailing.equalToSuperview()
             make.top.equalToSuperview().offset(14)
             make.bottom.lessThanOrEqualToSuperview().offset(-14)
         }
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityHint = "查看完整简介"
+    }
+
+    override var accessibilityLabel: String? {
+        get { label.text }
+        set { super.accessibilityLabel = newValue }
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
         super.didUpdateFocus(in: context, with: coordinator)
-        backgroundView.isHidden = !isFocused
+        coordinator.addCoordinatedAnimations {
+            self.backgroundView.alpha = self.isFocused ? 1 : 0
+            self.label.textColor = self.isFocused ? BLTheme.Color.primaryText : BLTheme.Color.secondaryText
+            if self.isFocused, !UIAccessibility.isReduceMotionEnabled {
+                self.backgroundView.transform = CGAffineTransform(scaleX: 1.02, y: 1.02)
+            } else {
+                self.backgroundView.transform = .identity
+            }
+        }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -930,21 +1063,25 @@ class ContentDetailViewController: UIViewController {
         super.viewDidLoad()
         view.addSubview(titleLabel)
         view.addSubview(contentTextView)
-        titleLabel.font = UIFont.systemFont(ofSize: 60, weight: .semibold)
+        BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.snp.makeConstraints { make in
-            make.top.equalToSuperview().offset(80)
+            make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(24)
             make.centerX.equalToSuperview()
         }
+        contentTextView.font = BLTheme.Typography.body
+        contentTextView.textColor = BLTheme.Color.primaryText
+        contentTextView.adjustsFontForContentSizeCategory = true
+        contentTextView.backgroundColor = .clear
+        contentTextView.textContainerInset = UIEdgeInsets(top: 24, left: 0, bottom: 48, right: 0)
         contentTextView.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
         contentTextView.isScrollEnabled = true
         contentTextView.isUserInteractionEnabled = true
         contentTextView.isSelectable = true
         contentTextView.snp.makeConstraints { make in
-            make.top.equalTo(titleLabel.snp.bottom)
-            make.centerX.equalToSuperview()
-            make.leading.equalToSuperview().offset(60)
-            make.trailing.equalToSuperview().inset(60)
-            make.bottom.equalToSuperview().inset(80)
+            make.top.equalTo(titleLabel.snp.bottom).offset(24)
+            make.leading.equalTo(view.safeAreaLayoutGuide.snp.leading).offset(BLTheme.Spacing.screenHorizontal)
+            make.trailing.equalTo(view.safeAreaLayoutGuide.snp.trailing).offset(-BLTheme.Spacing.screenHorizontal)
+            make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom).offset(-BLTheme.Spacing.screenVertical)
         }
     }
 }

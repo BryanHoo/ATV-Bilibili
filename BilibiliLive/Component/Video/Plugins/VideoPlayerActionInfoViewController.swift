@@ -23,26 +23,26 @@ final class VideoPlayerInfoActionCell: BLControlCollectionViewCell {
 
     override func setup() {
         super.setup()
-        scaleFactor = 1.08
-        imageView.tintColor = .label
-        titleLabel.textColor = .label
-        valueLabel.textColor = .secondaryLabel
+        scaleFactor = BLTheme.Focus.tileScale
+        imageView.tintColor = BLTheme.Color.primaryText
         imageView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 40, weight: .semibold)
         imageView.contentMode = .scaleAspectFit
         contentView.addSubview(imageView)
         imageView.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = .systemFont(ofSize: 30, weight: .semibold)
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitle, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 2
         contentView.addSubview(titleLabel)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        valueLabel.font = .systemFont(ofSize: 24, weight: .medium)
+        BLTheme.Typography.apply(BLTheme.Typography.captionMono, to: valueLabel, color: BLTheme.Color.secondaryText)
         valueLabel.textAlignment = .center
         valueLabel.numberOfLines = 1
         contentView.addSubview(valueLabel)
         valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        isAccessibilityElement = true
+        accessibilityTraits = .button
 
         NSLayoutConstraint.activate([
             imageView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
@@ -64,6 +64,9 @@ final class VideoPlayerInfoActionCell: BLControlCollectionViewCell {
     func update(viewModel: ViewModel) {
         titleLabel.text = viewModel.title
         valueLabel.text = viewModel.valueText
+        accessibilityLabel = viewModel.title
+        accessibilityValue = viewModel.valueText
+        accessibilityTraits = viewModel.isOn ? [.button, .selected] : .button
         let iconName = viewModel.isOn ? viewModel.selectedImageName : viewModel.imageName
         imageView.image = UIImage(systemName: iconName)
     }

@@ -25,7 +25,7 @@ class UpSpaceViewController: StandardVideoCollectionViewController<UpSpaceListDa
         collectionVC.showHeader = true
         collectionVC.customHeaderConfig = FeedHeaderConfig(
             viewType: UpSpaceTitleSupplementaryView.self,
-            estimatedHeight: 80
+            estimatedHeight: 140
         ) { [weak self] headerView, indexPath in
             headerView.nameLabel.text = self?.info?.name ?? "-"
             headerView.despLabel.text = self?.info?.sign ?? "-"
@@ -57,8 +57,7 @@ class UpSpaceViewController: StandardVideoCollectionViewController<UpSpaceListDa
             make.trailing.lessThanOrEqualToSuperview().offset(-40)
         }
         blockedMessageLabel.text = "无法查看空间内容，请将该用户移除黑名单"
-        blockedMessageLabel.font = UIFont.systemFont(ofSize: 28, weight: .medium)
-        blockedMessageLabel.textColor = UIColor(named: "titleColor") ?? .white
+        BLTheme.Typography.apply(BLTheme.Typography.bodyMedium, to: blockedMessageLabel, color: BLTheme.Color.secondaryText)
         blockedMessageLabel.textAlignment = .center
         blockedMessageLabel.numberOfLines = 0
         blockedMessageLabel.isHidden = true

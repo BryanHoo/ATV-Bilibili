@@ -12,8 +12,8 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
 
     var onLongPress: (() -> Void)?
 
-    // 列表浮在播放画面上，非焦点行保留稳定的暗底，避免白色画面冲淡文字。
-    override var unfocusedBackgroundColor: UIColor { FeedFlowBrowserViewController.overlayBackgroundColor }
+    // 列表浮在播放画面上，非焦点行保留稳定的压暗底板，避免白色画面冲淡文字。
+    override var surfaceRole: SurfaceRole { .overlayRow }
 
     private let currentIndicator = UIImageView(image: UIImage(systemName: "play.fill"))
     private let imageView = UIImageView()
@@ -23,7 +23,7 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
 
     override func setup() {
         super.setup()
-        scaleFactor = 1.06
+        scaleFactor = BLTheme.Focus.tileScale
         let longpress = UILongPressGestureRecognizer(target: self, action: #selector(actionLongPress(sender:)))
         addGestureRecognizer(longpress)
 
@@ -33,49 +33,50 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
             make.leading.top.bottom.equalToSuperview().inset(14)
             make.width.equalTo(170)
         }
-        imageView.layer.cornerRadius = 14
-        imageView.layer.cornerCurve = .continuous
+        imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
         imageView.clipsToBounds = true
         imageView.contentMode = .scaleAspectFill
+        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
 
         imageView.addSubview(overlayView)
         overlayView.snp.makeConstraints { make in
             make.edges.equalToSuperview()
         }
-        overlayView.fontSize = 14
+        overlayView.fontSize = 18
 
         contentView.addSubview(titleLabel)
-        currentIndicator.tintColor = .label
+        currentIndicator.tintColor = BLTheme.Color.primaryText
         currentIndicator.contentMode = .scaleAspectFit
         currentIndicator.setContentHuggingPriority(.required, for: .horizontal)
-        currentIndicator.preferredSymbolConfiguration = .init(pointSize: 16)
+        currentIndicator.preferredSymbolConfiguration = .init(pointSize: 16, weight: .semibold)
         let metaRow = UIStackView(arrangedSubviews: [currentIndicator, metaLabel])
         metaRow.alignment = .center
         metaRow.spacing = 8
         contentView.addSubview(metaRow)
 
         titleLabel.snp.makeConstraints { make in
-            make.top.equalToSuperview().offset(18)
+            make.top.equalToSuperview().offset(16)
             make.leading.equalTo(imageView.snp.trailing).offset(18)
             make.trailing.equalToSuperview().offset(-18)
         }
-        titleLabel.font = .systemFont(ofSize: 28, weight: .semibold)
-        titleLabel.textColor = .label
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitleCompact, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.numberOfLines = 2
 
         metaRow.snp.makeConstraints { make in
             make.leading.equalTo(titleLabel)
             make.trailing.equalTo(titleLabel)
-            make.bottom.equalToSuperview().offset(-18)
+            make.bottom.equalToSuperview().offset(-16)
         }
-        metaLabel.font = .systemFont(ofSize: 22, weight: .medium)
-        metaLabel.textColor = UIColor.label.withAlphaComponent(0.85)
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: metaLabel, color: BLTheme.Color.secondaryText)
         metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
     func configure(with item: FeedFlowItem) {
         titleLabel.text = item.title
         metaLabel.text = item.listMetaText
+        accessibilityLabel = [item.title, item.listMetaText].filter { !$0.isEmpty }.joined(separator: "，")
 
         imageView.kf.setImage(with: item.coverURL)
 

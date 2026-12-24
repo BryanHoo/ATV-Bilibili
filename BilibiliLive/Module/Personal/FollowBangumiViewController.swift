@@ -34,8 +34,6 @@ class BangumiListViewController: StandardVideoCollectionViewController<FollowBan
         super.setupCollectionView()
         collectionVC.styleOverride = .normal
         collectionVC.pageSize = 24
-        collectionVC.loadViewIfNeeded()
-        collectionVC.collectionView.contentInset = UIEdgeInsets(top: 40, left: 0, bottom: 40, right: 0)
     }
 
     override func request(page: Int) async throws -> [FollowBangumiListData.Bangumi] {
@@ -44,7 +42,7 @@ class BangumiListViewController: StandardVideoCollectionViewController<FollowBan
     }
 
     override func goDetail(with record: FollowBangumiListData.Bangumi) {
-        let detailVC = VideoDetailViewController.create(seasonId: record.season_id)
+        let detailVC = VideoDetailViewController.create(seasonId: record.season_id, preview: record)
         detailVC.present(from: self)
     }
 }

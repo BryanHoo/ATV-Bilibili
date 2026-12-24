@@ -9,6 +9,7 @@ import AVKit
 import UIKit
 
 class DebugPlugin: NSObject, CommonPlayerPlugin {
+    private var debugContainer: UIView?
     private var debugView: UILabel?
     private weak var containerView: UIView?
     private var debugTimer: Timer?
@@ -29,7 +30,8 @@ class DebugPlugin: NSObject, CommonPlayerPlugin {
     func playerWillCleanUp(playerVC: AVPlayerViewController) {
         // 连播复用同一浮层容器，插件卸载时必须同时移除标签和定时器。
         stopDebug()
-        debugView?.removeFromSuperview()
+        debugContainer?.removeFromSuperview()
+        debugContainer = nil
         debugView = nil
         player = nil
     }
@@ -66,20 +68,30 @@ class DebugPlugin: NSObject, CommonPlayerPlugin {
     }
 
     private func startDebug() {
-        if debugView == nil {
-            debugView = UILabel()
-            debugView?.backgroundColor = UIColor.black.withAlphaComponent(0.8)
-            debugView?.textColor = UIColor.white
-            containerView?.addSubview(debugView!)
-            debugView?.numberOfLines = 0
-            debugView?.font = UIFont.systemFont(ofSize: 26)
-            debugView?.snp.makeConstraints { make in
-                make.top.equalToSuperview().offset(12)
-                make.right.equalToSuperview().offset(-12)
+        if debugContainer == nil, let containerView {
+            let panel = UIView()
+            panel.backgroundColor = BLTheme.Color.scrim
+            panel.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.overlay))
+            panel.clipsToBounds = true
+            containerView.addSubview(panel)
+            panel.snp.makeConstraints { make in
+                make.top.equalTo(containerView.safeAreaLayoutGuide.snp.top).offset(16)
+                make.trailing.equalTo(containerView.safeAreaLayoutGuide.snp.trailing).offset(-16)
                 make.width.equalTo(800)
             }
+
+            let label = UILabel()
+            BLTheme.Typography.apply(BLTheme.Typography.captionMono, to: label, color: BLTheme.Color.onMediaText)
+            label.numberOfLines = 0
+            panel.addSubview(label)
+            label.snp.makeConstraints { make in
+                make.edges.equalToSuperview().inset(18)
+            }
+
+            debugContainer = panel
+            debugView = label
         }
-        debugView?.isHidden = false
+        debugContainer?.isHidden = false
         debugTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             let info = self?.fetchDebugInfo()
             self?.debugView?.text = info
@@ -89,7 +101,7 @@ class DebugPlugin: NSObject, CommonPlayerPlugin {
     private func stopDebug() {
         debugTimer?.invalidate()
         debugTimer = nil
-        debugView?.isHidden = true
+        debugContainer?.isHidden = true
     }
 
     private func fetchDebugInfo() -> String {

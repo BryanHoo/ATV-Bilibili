@@ -86,7 +86,7 @@ class LiveDanmuHistoryViewController: UIViewController {
     private static let panelWidth: CGFloat = 760
 
     private let store: LiveDanmuHistoryStore
-    private let panel = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+    private let panel = UIVisualEffectView(effect: BLTheme.Material.makePanelBlurEffect())
     private let titleLabel = UILabel()
     private let emptyLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -113,14 +113,14 @@ class LiveDanmuHistoryViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .clear
 
+        panel.overrideUserInterfaceStyle = .dark
         view.addSubview(panel)
         panel.snp.makeConstraints { make in
             make.top.bottom.trailing.equalToSuperview()
             make.width.equalTo(Self.panelWidth)
         }
 
-        titleLabel.font = .systemFont(ofSize: 38, weight: .bold)
-        titleLabel.textColor = .white
+        BLTheme.Typography.apply(BLTheme.Typography.sectionTitle, to: titleLabel, color: BLTheme.Color.onMediaText)
         panel.contentView.addSubview(titleLabel)
         titleLabel.snp.makeConstraints { make in
             make.top.equalToSuperview().offset(60)
@@ -145,8 +145,7 @@ class LiveDanmuHistoryViewController: UIViewController {
         }
 
         emptyLabel.text = "本场直播暂无弹幕"
-        emptyLabel.font = .systemFont(ofSize: 30)
-        emptyLabel.textColor = .lightGray
+        BLTheme.Typography.apply(BLTheme.Typography.bodyMedium, to: emptyLabel, color: BLTheme.Color.onMediaSecondaryText)
         emptyLabel.textAlignment = .center
         panel.contentView.addSubview(emptyLabel)
         emptyLabel.snp.makeConstraints { make in
@@ -278,8 +277,7 @@ class LiveDanmuHistoryCell: UITableViewCell {
         focusStyle = .custom
         selectionStyle = .none
 
-        bgView.layer.cornerRadius = 16
-        bgView.layer.cornerCurve = .continuous
+        bgView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.control))
         contentView.addSubview(bgView)
         bgView.snp.makeConstraints { make in
             make.edges.equalToSuperview().inset(UIEdgeInsets(top: 6, left: 24, bottom: 6, right: 24))
@@ -288,7 +286,7 @@ class LiveDanmuHistoryCell: UITableViewCell {
         avatarView.contentMode = .scaleAspectFill
         avatarView.layer.cornerRadius = 30
         avatarView.clipsToBounds = true
-        avatarView.tintColor = .lightGray
+        avatarView.tintColor = BLTheme.Color.onMediaSecondaryText
         bgView.addSubview(avatarView)
         avatarView.snp.makeConstraints { make in
             make.leading.top.equalToSuperview().offset(16)
@@ -296,20 +294,17 @@ class LiveDanmuHistoryCell: UITableViewCell {
             make.bottom.lessThanOrEqualToSuperview().offset(-16)
         }
 
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 22, weight: .regular)
-        timeLabel.textColor = UIColor(white: 1, alpha: 0.5)
+        BLTheme.Typography.apply(BLTheme.Typography.captionMono, to: timeLabel, color: BLTheme.Color.onMediaTertiaryText)
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         bgView.addSubview(timeLabel)
 
-        nameLabel.font = .systemFont(ofSize: 24, weight: .medium)
-        nameLabel.textColor = UIColor(red: 0.98, green: 0.45, blue: 0.6, alpha: 1)
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: nameLabel, color: BLTheme.Color.accent)
         bgView.addSubview(nameLabel)
 
-        scLabel.font = .systemFont(ofSize: 20, weight: .bold)
-        scLabel.textColor = .black
-        scLabel.backgroundColor = UIColor(red: 1, green: 0.8, blue: 0.3, alpha: 1)
-        scLabel.layer.cornerRadius = 6
+        BLTheme.Typography.apply(BLTheme.Typography.badge, to: scLabel, color: BLTheme.Color.superChatBadgeText)
+        scLabel.backgroundColor = BLTheme.Color.superChatBadgeBackground
+        scLabel.cornerConfiguration = .capsule()
         scLabel.clipsToBounds = true
         scLabel.textAlignment = .center
         scLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -331,8 +326,7 @@ class LiveDanmuHistoryCell: UITableViewCell {
             make.centerY.equalTo(nameLabel)
         }
 
-        contentLabel.font = .systemFont(ofSize: 30)
-        contentLabel.textColor = .white
+        BLTheme.Typography.apply(BLTheme.Typography.body, to: contentLabel, color: BLTheme.Color.onMediaText)
         contentLabel.numberOfLines = 0
         bgView.addSubview(contentLabel)
         contentLabel.snp.makeConstraints { make in
@@ -390,9 +384,9 @@ class LiveDanmuHistoryCell: UITableViewCell {
 
     private func updateBackground() {
         if isFocused {
-            bgView.backgroundColor = UIColor(white: 1, alpha: 0.25)
+            bgView.backgroundColor = BLTheme.Color.contentCardFocusedSurface
         } else if isSuperChat {
-            bgView.backgroundColor = UIColor(red: 1, green: 0.75, blue: 0.2, alpha: 0.18)
+            bgView.backgroundColor = BLTheme.Color.superChatHighlight
         } else {
             bgView.backgroundColor = .clear
         }

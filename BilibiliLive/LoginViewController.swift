@@ -14,6 +14,14 @@ import UIKit
 class LoginViewController: UIViewController {
     private let ciContext = CIContext()
 
+    private let qrCardView: UIView = {
+        let view = UIView()
+        view.backgroundColor = BLTheme.Color.qrCardBackground
+        view.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.contentCard))
+        view.clipsToBounds = true
+        return view
+    }()
+
     private let qrcodeImageView: UIImageView = {
         let imageView = UIImageView()
         imageView.contentMode = .scaleAspectFit
@@ -21,12 +29,11 @@ class LoginViewController: UIViewController {
         return imageView
     }()
 
-    private let regenerateButton: UIButton = {
-        var config = UIButton.Configuration.glass()
-        config.title = "重新生成二维码"
-        config.contentInsets = NSDirectionalEdgeInsets(top: 20, leading: 40, bottom: 20, trailing: 40)
-
-        let button = UIButton(configuration: config)
+    private let regenerateButton: BLButton = {
+        let button = BLButton()
+        button.style = .prominentGlass
+        button.title = "重新生成二维码"
+        button.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 36, bottom: 18, trailing: 36)
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
     }()
@@ -39,7 +46,7 @@ class LoginViewController: UIViewController {
 
     private let dividerView: UIView = {
         let view = UIView()
-        view.backgroundColor = UIColor.label.withAlphaComponent(0.2)
+        view.backgroundColor = BLTheme.Color.divider
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -47,15 +54,15 @@ class LoginViewController: UIViewController {
     private let titleLabel: UILabel = {
         let label = UILabel()
         label.text = "账号登录"
-        label.font = UIFont.preferredFont(forTextStyle: .title1)
+        BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: label, color: BLTheme.Color.primaryText)
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
 
     private let guideLabel: UILabel = {
         let label = UILabel()
-        label.text = "1 请打开BiliBili官方手机客户端扫码登录\n\n2. 如果登录失败尝试点击重新生成二维码"
-        label.font = UIFont.preferredFont(forTextStyle: .headline)
+        label.text = "1. 请打开 BiliBili 官方手机客户端扫码登录\n\n2. 如果登录失败，请点击重新生成二维码"
+        BLTheme.Typography.apply(BLTheme.Typography.body, to: label, color: BLTheme.Color.secondaryText)
         label.numberOfLines = 0
         label.lineBreakMode = .byTruncatingTail
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -199,14 +206,17 @@ class LoginViewController: UIViewController {
         view.addSubview(titleLabel)
         view.addSubview(guideLabel)
 
-        let qrStackView = UIStackView(arrangedSubviews: [qrcodeImageView, regenerateButton])
+        qrCardView.addSubview(qrcodeImageView)
+        let qrStackView = UIStackView(arrangedSubviews: [qrCardView, regenerateButton])
         qrStackView.axis = .vertical
         qrStackView.alignment = .center
-        qrStackView.spacing = 50
+        qrStackView.spacing = 44
         qrStackView.translatesAutoresizingMaskIntoConstraints = false
         leftContainerView.addSubview(qrStackView)
 
-        regenerateButton.addTarget(self, action: #selector(actionStart), for: .primaryActionTriggered)
+        regenerateButton.onPrimaryAction = { [weak self] _ in
+            self?.actionStart()
+        }
 
         leftContainerView.snp.makeConstraints { make in
             make.leading.equalToSuperview()
@@ -220,7 +230,8 @@ class LoginViewController: UIViewController {
         }
 
         qrcodeImageView.snp.makeConstraints { make in
-            make.width.height.equalTo(540)
+            make.edges.equalToSuperview().inset(24)
+            make.width.height.equalTo(480)
         }
 
         dividerView.snp.makeConstraints { make in
@@ -230,14 +241,14 @@ class LoginViewController: UIViewController {
         }
 
         titleLabel.snp.makeConstraints { make in
-            make.leading.equalTo(dividerView.snp.trailing).offset(100)
+            make.leading.equalTo(dividerView.snp.trailing).offset(BLTheme.Spacing.screenHorizontal)
             make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(120)
         }
 
         guideLabel.snp.makeConstraints { make in
-            make.leading.equalTo(dividerView.snp.trailing).offset(100)
-            make.top.equalTo(titleLabel.snp.bottom).offset(50)
-            make.trailing.lessThanOrEqualTo(view.safeAreaLayoutGuide.snp.trailing).offset(-100)
+            make.leading.equalTo(dividerView.snp.trailing).offset(BLTheme.Spacing.screenHorizontal)
+            make.top.equalTo(titleLabel.snp.bottom).offset(BLTheme.Spacing.sectionGap)
+            make.trailing.lessThanOrEqualTo(view.safeAreaLayoutGuide.snp.trailing).offset(-BLTheme.Spacing.screenHorizontal)
         }
     }
 }

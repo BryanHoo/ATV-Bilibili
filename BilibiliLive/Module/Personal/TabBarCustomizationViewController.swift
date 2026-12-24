@@ -27,15 +27,14 @@ class TabBarCustomizationViewController: UIViewController {
 
     private let hintLabel: UILabel = {
         let label = UILabel()
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.textColor = .secondaryLabel
+        BLTheme.Typography.apply(BLTheme.Typography.caption, to: label, color: BLTheme.Color.secondaryText)
         return label
     }()
 
     private let restoreDefaultButton: BLCustomTextButton = {
         let button = BLCustomTextButton()
         button.title = "恢复默认"
-        button.titleFont = .systemFont(ofSize: 30, weight: .semibold)
+        button.titleFont = BLTheme.Typography.bodyMedium
         return button
     }()
 
@@ -61,21 +60,21 @@ class TabBarCustomizationViewController: UIViewController {
     }
 
     private func makeSection(environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
-        let itemSize = NSCollectionLayoutSize(widthDimension: .absolute(200),
-                                              heightDimension: .absolute(120))
+        let itemSize = NSCollectionLayoutSize(widthDimension: .absolute(220),
+                                              heightDimension: .absolute(132))
         let item = NSCollectionLayoutItem(layoutSize: itemSize)
 
-        let groupSize = NSCollectionLayoutSize(widthDimension: .estimated(200),
-                                               heightDimension: .absolute(120))
+        let groupSize = NSCollectionLayoutSize(widthDimension: .estimated(220),
+                                               heightDimension: .absolute(132))
         let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
 
         let section = NSCollectionLayoutSection(group: group)
         section.orthogonalScrollingBehavior = .continuous
-        section.interGroupSpacing = 30
-        section.contentInsets = NSDirectionalEdgeInsets(top: 20, leading: 0, bottom: 30, trailing: 40)
+        section.interGroupSpacing = BLTheme.Spacing.gridColumnGapCompact
+        section.contentInsets = NSDirectionalEdgeInsets(top: 20, leading: 0, bottom: 36, trailing: 40)
 
         let headerSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0),
-                                                heightDimension: .absolute(50))
+                                                heightDimension: .estimated(56))
         let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: headerSize,
                                                                  elementKind: UICollectionView.elementKindSectionHeader,
                                                                  alignment: .top)
@@ -196,8 +195,8 @@ class TabBarCustomizationViewController: UIViewController {
         restoreDefaultButton.addTarget(self, action: #selector(didTapRestoreDefault), for: .primaryActionTriggered)
 
         hintLabel.snp.makeConstraints { make in
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(12)
-            make.leading.equalToSuperview().offset(80)
+            make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(16)
+            make.leading.equalToSuperview().offset(BLTheme.Spacing.screenHorizontal)
             make.trailing.lessThanOrEqualTo(restoreDefaultButton.snp.leading).offset(-24)
         }
 
@@ -212,17 +211,17 @@ class TabBarCustomizationViewController: UIViewController {
         focusGuide.preferredFocusEnvironments = [restoreDefaultButton]
 
         restoreDefaultButton.snp.makeConstraints { make in
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(4)
-            make.trailing.equalToSuperview().offset(-80)
-            make.height.equalTo(72)
+            make.centerY.equalTo(hintLabel)
+            make.trailing.equalToSuperview().offset(-BLTheme.Spacing.screenHorizontal)
+            make.height.equalTo(BLTheme.Layout.sidebarRowHeight)
         }
 
         collectionView.snp.makeConstraints { make in
-            make.top.equalTo(hintLabel.snp.bottom).offset(12)
-            make.top.greaterThanOrEqualTo(restoreDefaultButton.snp.bottom).offset(12)
+            make.top.equalTo(hintLabel.snp.bottom).offset(20)
+            make.top.greaterThanOrEqualTo(restoreDefaultButton.snp.bottom).offset(16)
             make.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom)
-            make.leading.equalToSuperview().offset(80)
-            make.trailing.equalToSuperview().offset(-80)
+            make.leading.equalToSuperview().offset(BLTheme.Spacing.screenHorizontal)
+            make.trailing.equalToSuperview().offset(-BLTheme.Spacing.screenHorizontal)
         }
     }
 
@@ -369,11 +368,11 @@ class TabBarTileCell: BLControlCollectionViewCell {
     private let iconView = UIImageView()
     private let titleLabel: UILabel = {
         let l = UILabel()
-        l.font = .systemFont(ofSize: 28, weight: .medium)
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitleCompact, to: l, color: BLTheme.Color.primaryText)
         l.textAlignment = .center
         l.numberOfLines = 2
         l.adjustsFontSizeToFitWidth = true
-        l.minimumScaleFactor = 0.7
+        l.minimumScaleFactor = 0.8
         return l
     }()
 
@@ -433,8 +432,7 @@ class TabBarSectionHeaderView: UICollectionReusableView {
 
     let label: UILabel = {
         let l = UILabel()
-        l.font = .systemFont(ofSize: 30, weight: .bold)
-        l.textColor = .label
+        BLTheme.Typography.apply(BLTheme.Typography.sectionTitle, to: l, color: BLTheme.Color.primaryText)
         return l
     }()
 
@@ -443,6 +441,7 @@ class TabBarSectionHeaderView: UICollectionReusableView {
         addSubview(label)
         label.snp.makeConstraints { make in
             make.leading.equalToSuperview()
+            make.top.equalToSuperview().offset(8)
             make.bottom.equalToSuperview().offset(-4)
         }
     }

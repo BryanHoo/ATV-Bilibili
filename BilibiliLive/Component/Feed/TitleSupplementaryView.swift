@@ -26,14 +26,11 @@ class TitleSupplementaryView: UICollectionReusableView {
 extension TitleSupplementaryView {
     func configure() {
         addSubview(label)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.adjustsFontForContentSizeCategory = true
+        BLTheme.Typography.apply(BLTheme.Typography.sectionTitle, to: label, color: BLTheme.Color.primaryText)
         label.snp.makeConstraints { make in
-            make.top.equalToSuperview()
-            make.leading.equalToSuperview().offset(20)
-            make.trailing.equalToSuperview()
-            make.bottom.equalToSuperview()
+            make.top.equalToSuperview().offset(8)
+            make.leading.trailing.equalToSuperview()
+            make.bottom.equalToSuperview().offset(-BLTheme.Spacing.sectionHeaderBottom)
         }
-        label.font = UIFont.preferredFont(forTextStyle: .title3)
     }
 }

@@ -7,16 +7,16 @@ final class AccountSwitcherViewController: UIViewController {
         case actions
     }
 
-    private let containerView = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+    private let containerView = UIVisualEffectView(effect: BLTheme.Material.makePanelBlurEffect())
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let closeButton = UIButton(configuration: .glass())
+    private let closeButton = BLButton()
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
-        layout.minimumLineSpacing = 40
-        layout.minimumInteritemSpacing = 30
-        layout.sectionInset = UIEdgeInsets(top: 40, left: 60, bottom: 40, right: 60)
+        layout.minimumLineSpacing = BLTheme.Spacing.gridRowGap
+        layout.minimumInteritemSpacing = BLTheme.Spacing.gridColumnGapCompact
+        layout.sectionInset = UIEdgeInsets(top: 32, left: 60, bottom: 40, right: 60)
         layout.itemSize = CGSize(width: 300, height: 320)
         let collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
         collection.backgroundColor = .clear
@@ -32,7 +32,7 @@ final class AccountSwitcherViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        view.backgroundColor = BLTheme.Color.modalBackdrop
         setupContainer()
         setupHeader()
         setupCollectionView()
@@ -54,7 +54,7 @@ final class AccountSwitcherViewController: UIViewController {
     private func setupContainer() {
         containerView.overrideUserInterfaceStyle = .dark
         containerView.clipsToBounds = true
-        containerView.layer.cornerRadius = 36
+        containerView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.panel))
         containerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(containerView)
         NSLayoutConstraint.activate([
@@ -68,18 +68,19 @@ final class AccountSwitcherViewController: UIViewController {
     private func setupHeader() {
         let contentView = containerView.contentView
         titleLabel.text = "账号管理"
-        titleLabel.font = UIFont.systemFont(ofSize: 48, weight: .semibold)
-        titleLabel.textColor = .label
+        BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleLabel.text = "快速切换登录账号或添加新的账号"
-        subtitleLabel.font = UIFont.systemFont(ofSize: 26, weight: .regular)
-        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.8)
+        BLTheme.Typography.apply(BLTheme.Typography.subtitle, to: subtitleLabel, color: BLTheme.Color.secondaryText)
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        closeButton.configuration?.title = "关闭"
+        closeButton.title = "关闭"
+        closeButton.titleFont = BLTheme.Typography.subtitle
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .primaryActionTriggered)
+        closeButton.onPrimaryAction = { [weak self] _ in
+            self?.closeTapped()
+        }
 
         contentView.addSubview(titleLabel)
         contentView.addSubview(subtitleLabel)
@@ -202,7 +203,7 @@ private final class AccountSwitcherCell: BLControlCollectionViewCell {
 
     override func setup() {
         super.setup()
-        scaleFactor = 1.06
+        scaleFactor = BLTheme.Focus.tileScale
 
         avatarView.translatesAutoresizingMaskIntoConstraints = false
         avatarView.contentMode = .scaleAspectFill
@@ -210,20 +211,20 @@ private final class AccountSwitcherCell: BLControlCollectionViewCell {
         avatarView.clipsToBounds = true
 
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = UIFont.systemFont(ofSize: 30, weight: .medium)
-        nameLabel.textColor = .label
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitle, to: nameLabel, color: BLTheme.Color.primaryText)
         nameLabel.textAlignment = .center
         nameLabel.numberOfLines = 2
 
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         badgeLabel.text = "当前使用"
-        badgeLabel.font = UIFont.systemFont(ofSize: 22, weight: .semibold)
-        badgeLabel.textColor = .white
-        badgeLabel.backgroundColor = UIColor.systemBlue
-        badgeLabel.layer.cornerRadius = 16
+        BLTheme.Typography.apply(BLTheme.Typography.badge, to: badgeLabel, color: BLTheme.Color.onMediaText)
+        badgeLabel.backgroundColor = BLTheme.Color.accentSecondary
+        badgeLabel.cornerConfiguration = .capsule()
         badgeLabel.clipsToBounds = true
         badgeLabel.textAlignment = .center
         badgeLabel.isHidden = true
+        isAccessibilityElement = true
+        accessibilityTraits = .button
 
         contentView.addSubview(avatarView)
         contentView.addSubview(nameLabel)
@@ -248,12 +249,14 @@ private final class AccountSwitcherCell: BLControlCollectionViewCell {
 
     func configure(with account: AccountManager.Account, active: Bool) {
         nameLabel.text = account.profile.username
+        accessibilityLabel = account.profile.username
+        accessibilityValue = active ? "当前使用" : nil
         if let url = URL(string: account.profile.avatar), !account.profile.avatar.isEmpty {
             avatarView.kf.setImage(with: url)
         } else {
             avatarView.image = UIImage(systemName: "person.crop.circle.fill")
-            avatarView.tintColor = UIColor.white.withAlphaComponent(0.8)
-            avatarView.backgroundColor = UIColor.white.withAlphaComponent(0.05)
+            avatarView.tintColor = BLTheme.Color.secondaryText
+            avatarView.backgroundColor = BLTheme.Color.mediaPlaceholder
         }
         badgeLabel.isHidden = !active
     }
@@ -267,18 +270,20 @@ private final class AccountSwitcherAddCell: BLControlCollectionViewCell {
 
     override func setup() {
         super.setup()
-        scaleFactor = 1.06
+        scaleFactor = BLTheme.Focus.tileScale
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.contentMode = .scaleAspectFit
         iconView.image = UIImage(systemName: "plus.circle.fill")
-        iconView.tintColor = .systemBlue
+        iconView.tintColor = BLTheme.Color.accentSecondary
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "添加账号"
-        titleLabel.font = UIFont.systemFont(ofSize: 30, weight: .medium)
-        titleLabel.textColor = .label
+        BLTheme.Typography.apply(BLTheme.Typography.cardTitle, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.textAlignment = .center
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "添加账号"
 
         contentView.addSubview(iconView)
         contentView.addSubview(titleLabel)
