@@ -43,8 +43,6 @@ class VideoDanmuProvider {
     private var cid: Int?
     private let enableDanmuFilter: Bool
     private let enableDanmuRemoveDup: Bool
-    private var allDanmus = [Danmu]()
-    private var playingDanmus = [Danmu]()
 
     let observerPlayerTime: Bool = true
     let onSendTextModels = PassthroughSubject<[DanmakuTextCellModel], Never>()
@@ -58,6 +56,7 @@ class VideoDanmuProvider {
     }
 
     private var segments = [Int: Segment]()
+    private var windowCenter = 0
 
     private var lastTime: TimeInterval = 0
     private var lastSegmentIdx: Int = 0
@@ -86,7 +85,7 @@ class VideoDanmuProvider {
             lastSegmentIdx = 0
             upDanmuIdx = 0
             danmuIdx = 0
-            // 首段任务由播放器持有，先占位，避免时间回调重复发起请求。
+            // 首段先占位，避免时间回调重复发起请求。
             segments[getSegmentIdx(time: TimeInterval(startPos))] = .loading(nil)
         }
     }
@@ -96,6 +95,7 @@ class VideoDanmuProvider {
             // 后续分段由独立任务加载，卸载时取消并拒绝旧会话的迟到结果。
             videoGeneration += 1
             cid = nil
+            windowCenter = 0
             for case let .loading(task) in segments.values {
                 task?.cancel()
             }
@@ -105,10 +105,18 @@ class VideoDanmuProvider {
 
     func loadInitialDanmu(startPos: Int) async {
         guard !Task.isCancelled else { return }
-        async let view: () = fetchDanmuView()
-        async let list: () = fetchDanmuList(getSegmentIdx(time: TimeInterval(startPos)))
-        await view
-        await list
+        let idx = getSegmentIdx(time: TimeInterval(startPos))
+        let initial = stateLock.withLock { () -> Task<Void, Never>? in
+            // 若已跳到远处，不能重新启动被淘汰的首段。
+            guard case .loading(nil) = segments[idx] else { return nil }
+            return startSegment(idx)
+        }
+        await withTaskCancellationHandler {
+            await fetchDanmuView()
+            await initial?.value
+        } onCancel: {
+            initial?.cancel()
+        }
     }
 
     private var requestContext: (cid: Int, generation: Int)? {
@@ -145,7 +153,8 @@ class VideoDanmuProvider {
             reply = try await WebRequest.requestDanmuList(cid: context.cid, segmentIdx: idx)
         } catch let err {
             stateLock.withLock {
-                guard videoGeneration == context.generation else { return }
+                // 快进后又回到同一段时，旧任务不能移除新请求。
+                guard !Task.isCancelled, videoGeneration == context.generation else { return }
                 segments[idx] = nil // 等待下次重试
             }
             guard !Task.isCancelled else { return }
@@ -153,6 +162,7 @@ class VideoDanmuProvider {
             return
         }
 
+        guard !Task.isCancelled else { return }
         var dms = reply.elems
             .filter { $0.mode <= 5 }
 
@@ -178,31 +188,39 @@ class VideoDanmuProvider {
         Logger.debug("[dm] cid:\(context.cid) sidx:\(idx) danmu cnt: \(dms.count)")
     }
 
+    @discardableResult
+    private func startSegment(_ idx: Int) -> Task<Void, Never> {
+        let task = Task.detached { await self.fetchDanmuList(idx) }
+        segments[idx] = .loading(task)
+        return task
+    }
+
     private let advancedDuration = 30 // 提前x秒加载下段弹幕
-    private func fetchMoreDanmuInBackground(time: TimeInterval) {
-        func fetchDanmuInBackground(_ idx: Int) {
-            segments[idx] = .loading(Task.detached {
-                await self.fetchDanmuList(idx)
-            })
-            Logger.debug("[dm] cid:\(cid!) time:\(Int(time)) fetching sidx:\(idx)")
+    private func fetchMoreDanmuInBackground(time: TimeInterval, sidx: Int) {
+        // 只在跨段时淘汰。保留相邻两段，边界来回拖动无需重复下载。
+        if windowCenter != sidx {
+            windowCenter = sidx
+            for idx in segments.keys where abs(idx - sidx) > 1 {
+                if case let .loading(task) = segments.removeValue(forKey: idx) {
+                    task?.cancel()
+                }
+            }
         }
 
-        let sidx = getSegmentIdx(time: time)
-
         if segments[sidx] == nil {
-            fetchDanmuInBackground(sidx)
+            startSegment(sidx)
         }
 
         if sidx > 1, segments[sidx - 1] == nil,
            Int(time) % segmentDuration < advancedDuration
         {
-            fetchDanmuInBackground(sidx - 1)
+            startSegment(sidx - 1)
         }
 
         if segments[sidx + 1] == nil,
            segmentDuration - Int(time) % segmentDuration < advancedDuration
         {
-            fetchDanmuInBackground(sidx + 1)
+            startSegment(sidx + 1)
         }
     }
 
@@ -211,8 +229,8 @@ class VideoDanmuProvider {
         defer { stateLock.unlock() }
         guard cid != nil, time.isFinite, time >= 0 else { return }
 
-        fetchMoreDanmuInBackground(time: time)
         let sidx = getSegmentIdx(time: time)
+        fetchMoreDanmuInBackground(time: time, sidx: sidx)
         guard case let .ready(dms) = segments[sidx] else { return }
 
         let diff = time - lastTime
