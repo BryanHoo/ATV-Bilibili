@@ -137,34 +137,41 @@ class BLOverlayView: UIView {
 
     /// 配置显示数据
     func configure(_ overlay: DisplayOverlay) {
-        leftStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        rightStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
-        for item in overlay.leftItems {
-            leftStackView.addArrangedSubview(createInfoItem(icon: item.icon, text: item.text))
-        }
-
-        for item in overlay.rightItems {
-            rightStackView.addArrangedSubview(createInfoItem(icon: item.icon, text: item.text))
-        }
+        update(leftStackView, items: overlay.leftItems)
+        update(rightStackView, items: overlay.rightItems)
 
         gradientLayer.isHidden = overlay.leftItems.isEmpty && overlay.rightItems.isEmpty
 
-        if let badgeText = overlay.badge?.text, !badgeText.isEmpty {
-            badgeLabel.text = badgeText
-            badgeContainer.backgroundColor = overlay.badge?.color ?? BLTheme.Color.accent
-            badgeContainer.isHidden = false
-        } else {
-            badgeContainer.isHidden = true
+        setBadge(text: overlay.badge?.text, color: overlay.badge?.color ?? BLTheme.Color.accent)
+    }
+
+    private final class InfoItem: UIView {
+        let label = UILabel()
+        var icon: String?
+    }
+
+    private func update(_ stack: UIStackView, items: [DisplayOverlay.DisplayOverlayItem]) {
+        // 同类卡片通常只有数字变化。保留相同前缀的图标、字体和约束，仅重建布局变化的尾部。
+        let views = stack.arrangedSubviews
+        var count = 0
+        for (view, item) in zip(views, items) {
+            guard let view = view as? InfoItem, view.icon == item.icon,
+                  view.label.font.pointSize == fontSize else { break }
+            if view.label.text != item.text { view.label.text = item.text }
+            count += 1
+        }
+        for view in views.dropFirst(count) {
+            view.removeFromSuperview()
+        }
+        for item in items.dropFirst(count) {
+            stack.addArrangedSubview(createInfoItem(icon: item.icon, text: item.text))
         }
     }
 
-    // MARK: - Helper Methods
-
     private func createInfoItem(icon: String?, text: String) -> UIView {
-        let container = UIView()
-
-        let label = UILabel()
+        let container = InfoItem()
+        container.icon = icon
+        let label = container.label
         label.textColor = BLTheme.Color.onMediaText
         label.font = UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
         label.text = text
