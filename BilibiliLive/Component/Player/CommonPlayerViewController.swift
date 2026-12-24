@@ -155,6 +155,11 @@ class CommonPlayerViewController: UIViewController {
         let shouldCleanUp = force || ((isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true) && !isPictureInPictureRunning)
         guard shouldCleanUp else { return }
 
+        // AVKit 会把首帧观察转发给内部 AVPlayerLayer。必须在解绑播放器前注销，
+        // 否则快速退出预览时图层可能先于观察令牌释放，触发 KVO 异常。
+        observations.forEach { $0.invalidate() }
+        observations.removeAll()
+
         cleanUpObserver()
 
         let player = playerVC.player

@@ -21,6 +21,7 @@ private final class TestVault: AccountVault {
 @main
 enum CoreTests {
     static func main() async throws {
+        try await testMediaBytePipe()
         try await testDownloadBudget()
         await testVideoSequence()
         try testAccounts()
@@ -44,7 +45,46 @@ enum CoreTests {
                 precondition(from == (times.firstIndex { $0 >= target } ?? times.count))
             }
         }
-        print("账号迁移、登出恢复、列表去重、播放序列、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+        print("媒体传输、账号迁移、登出恢复、列表去重、播放序列、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+    }
+
+    static func testMediaBytePipe() async throws {
+        // 写入大于通道容量的非零起始切片，读取步长故意不对齐，覆盖分块和尾块。
+        let pipe = MediaBytePipe(capacityBytes: 64 * 1024)
+        let payload = Data((0..<262_171).map { UInt8($0 % 251) }).dropFirst(13)
+        let producer = Task.detached {
+            try await pipe.write(payload)
+            pipe.close()
+        }
+        defer { producer.cancel() }
+        var result = Data()
+        while let chunk = try pipe.readSync(maxLength: 10_001, timeout: 2) {
+            precondition(!chunk.isEmpty && chunk.count <= 10_001)
+            result.append(chunk)
+        }
+        try await producer.value
+        precondition(result == payload)
+
+        // 缓冲满时取消写入，已确认的字节仍须先于失败信号交付。
+        let full = MediaBytePipe(capacityBytes: 64 * 1024)
+        let first = Data(repeating: 42, count: 64 * 1024)
+        try await full.write(first)
+        let blocked = Task { try await full.write(Data([1])) }
+        await Task.yield()
+        blocked.cancel()
+        do {
+            try await blocked.value
+            preconditionFailure("已取消的写入不应成功")
+        } catch is CancellationError {}
+        full.fail(MediaRangeError.truncated)
+        let drained = try full.readSync(maxLength: first.count)
+        precondition(drained == first)
+        do {
+            _ = try full.readSync(maxLength: 1)
+            preconditionFailure("排空后应传递下载失败")
+        } catch let MediaBytePipe.PipeError.failed(error) {
+            precondition(error as? MediaRangeError == .truncated)
+        }
     }
 
     static func testDownloadBudget() async throws {
