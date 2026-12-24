@@ -321,7 +321,7 @@ class VideoPlayerViewModel {
     {
         let playplugin = BVideoPlayPlugin(playInfo: playInfo,
                                           detailData: data,
-                                          reportWatchHistory: playMode != .preview,
+                                          playMode: playMode,
                                           minimizeStalling: true,
                                           isMuted: playMode == .preview && previewMuted,
                                           mediaWarmupManager: playMode == .feedFlow ? mediaWarmupManager : nil)

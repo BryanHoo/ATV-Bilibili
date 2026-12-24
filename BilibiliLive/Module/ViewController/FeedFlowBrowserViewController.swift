@@ -5,6 +5,7 @@
 //  Created by OpenAI on 2026/4/6.
 //
 
+import Kingfisher
 import SnapKit
 import UIKit
 
@@ -15,6 +16,13 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private var items = [FeedFlowItem]()
     private var itemIndices = [String: Int]()
     private var focusedIndex = 0
+    private var isBrowserVisible = false
+    private var canPreview: Bool {
+        isBrowserVisible && !isPresentingFeedFlow && presentedViewController == nil &&
+            UIApplication.shared.applicationState == .active && viewIfLoaded?.window != nil
+    }
+
+    private var previewItem: FeedFlowItem?
     private var previewTask: Task<Void, Never>?
     private var playbackWarmupTask: Task<Void, Never>?
     private var dataLoadTask: Task<Void, Never>?
@@ -155,11 +163,19 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isBrowserVisible = false
         suspendPreview(cancelWarmups: !isPresentingFeedFlow)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 转场期间仍需展示封面，等画面完全离开后再释放。
+        previewPlaceholderView.kf.setImage(with: nil as URL?)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        isBrowserVisible = true
         isPresentingFeedFlow = false
         guard !autoReloadIfNeeded() else { return }
         syncSelectionFromSequenceProvider()
@@ -167,12 +183,12 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     @objc private func handleAppWillResignActive() {
-        guard isViewLoaded, view.window != nil else { return }
+        guard isBrowserVisible, !isPresentingFeedFlow else { return }
         suspendPreview(cancelWarmups: true)
     }
 
     @objc private func handleAppDidBecomeActive() {
-        guard isViewLoaded, view.window != nil else { return }
+        guard canPreview else { return }
         guard !autoReloadIfNeeded() else { return }
         resumePreviewIfNeeded()
     }
@@ -408,6 +424,9 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     private func schedulePreview(for item: FeedFlowItem) {
+        // 数据回填和焦点同步都可能触发调度。离屏时留给恢复入口处理，同一条目只启动一次。
+        guard canPreview, previewItem != item else { return }
+        previewItem = item
         previewTask?.cancel()
         playbackWarmupTask?.cancel()
         Task { [mediaWarmupManager] in
@@ -420,9 +439,14 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         emptyStateLabel.isHidden = true
         previewTask = Task { [weak self, preloadDelayNs] in
             try? await Task.sleep(nanoseconds: preloadDelayNs)
-            guard let self, !Task.isCancelled, presentedViewController == nil,
-                  isViewLoaded, view.window != nil, items.indices.contains(focusedIndex),
-                  items[focusedIndex] == item else { return }
+            guard let self, !Task.isCancelled else { return }
+            previewTask = nil
+            guard canPreview, items.indices.contains(focusedIndex),
+                  items[focusedIndex] == item
+            else {
+                previewItem = nil
+                return
+            }
             // 当前播放器会复用缓存和在途请求。邻居预热留到首帧之后，避免拖慢当前焦点。
             installPreviewController(for: item)
         }
@@ -437,6 +461,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         controller.onLoadFailure = { [weak self, weak controller] _ in
             guard let self, let controller, self.previewController === controller else { return }
             self.previewLoadingView.stopAnimating()
+            self.previewItem = nil
             self.previewHintLabel.text = "预览加载失败，按确认键可直接进入播放"
             self.restorePreviewPlaceholder(animated: false)
         }
@@ -472,6 +497,11 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private func suspendPreview(cancelWarmups: Bool = true) {
         previewTask?.cancel()
         previewTask = nil
+        previewItem = nil
+        previewPlaceholderView.kf.cancelDownloadTask()
+        if isBrowserVisible, !isPresentingFeedFlow {
+            previewPlaceholderView.kf.setImage(with: nil as URL?)
+        }
         previewLoadingView.stopAnimating()
         removePreviewController()
         restorePreviewPlaceholder(animated: false)
@@ -489,14 +519,12 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
         // 推荐理由属于视频信息，单独保留操作提示，避免长文案挤掉遥控器指引。
         previewMetaLabel.text = [item.metaText, item.reasonText ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         previewHintLabel.text = dataSource.defaultPreviewHintText
-        if let coverURL = item.coverURL {
-            UIView.transition(with: previewPlaceholderView, duration: 0.25, options: .transitionCrossDissolve) {
-                self.previewPlaceholderView.kf.setImage(with: coverURL)
-            }
-        } else {
-            UIView.transition(with: previewPlaceholderView, duration: 0.25, options: .transitionCrossDissolve) {
-                self.previewPlaceholderView.image = nil
-            }
+        // 空地址也交给 Kingfisher，使上一张封面的迟到回调失效。
+        previewPlaceholderView.kf.cancelDownloadTask()
+        UIView.transition(with: previewPlaceholderView, duration: 0.25, options: .transitionCrossDissolve) {
+            self.previewPlaceholderView.kf.setImage(with: item.coverURL, options: [
+                .processor(DownsamplingImageProcessor(size: CGSize(width: 1920, height: 1080))),
+            ])
         }
     }
 
@@ -574,13 +602,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     private func resumePreviewIfNeeded() {
-        guard previewController == nil,
-              previewTask == nil,
-              presentedViewController == nil,
-              isViewLoaded,
-              view.window != nil,
-              !items.isEmpty
-        else { return }
+        guard previewController == nil, previewTask == nil, !items.isEmpty else { return }
         let targetIndex = min(focusedIndex, items.count - 1)
         schedulePreview(for: items[targetIndex])
     }

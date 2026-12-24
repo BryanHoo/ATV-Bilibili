@@ -15,7 +15,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     private var playerDelegate: BilibiliVideoResourceLoaderDelegate?
     private let playInfo: PlayInfo
     private let playData: PlayerDetailData
-    private let reportWatchHistory: Bool
+    private let playMode: VideoPlayerMode
     private let minimizeStalling: Bool
     private let isMuted: Bool
     private let mediaWarmupManager: PlayerMediaWarmupManager?
@@ -82,14 +82,14 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
 
     init(playInfo: PlayInfo,
          detailData: PlayerDetailData,
-         reportWatchHistory: Bool = true,
+         playMode: VideoPlayerMode,
          minimizeStalling: Bool = true,
          isMuted: Bool = false,
          mediaWarmupManager: PlayerMediaWarmupManager? = nil)
     {
         self.playInfo = playInfo
         playData = detailData
-        self.reportWatchHistory = reportWatchHistory
+        self.playMode = playMode
         self.minimizeStalling = minimizeStalling
         self.isMuted = isMuted
         self.mediaWarmupManager = mediaWarmupManager
@@ -383,7 +383,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     }
 
     func playerDidDismiss(playerVC: AVPlayerViewController) {
-        guard reportWatchHistory else { return }
+        guard playMode != .preview else { return }
         guard let currentTime = playerVC.player?.currentTime().seconds, currentTime > 0 else { return }
         WebRequest.reportWatchHistory(aid: playData.aid, cid: playData.cid, currentTime: Int(currentTime), epid: playData.epid, seasonId: playData.seasonId, subType: playData.subType)
     }
@@ -661,11 +661,8 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         // 0 表示无限制，让 AVPlayer 根据网络条件自动选择最高可用码率
         playerItem.preferredPeakBitRate = 0
 
-        // 之前设成 60s 是为了扛 CDN 吞吐抖动，但 BANDWIDTH 声明错误的根因已修复，
-        // 实测 CDN 吞吐充裕，不再需要这么激进的预缓冲。60s 在连续快进时的副作用是：
-        // 每次 seek 都会立刻为新位置起一大批 60s 的 range 请求，下一个 seek 一来又整体取消重来，
-        // 密集 seek 下网络连接层疲于开连接/取消，表现为长时间无响应。降到 15s 大幅减少这种抖动。
-        playerItem.preferredForwardBufferDuration = 15
+        // 焦点切换会销毁预览，减少即将丢弃的预取数据。正片和连播保留原有的抗抖动余量。
+        playerItem.preferredForwardBufferDuration = playMode == .preview ? 6 : 15
 
         let player = AVPlayer(playerItem: playerItem)
         player.automaticallyWaitsToMinimizeStalling = minimizeStalling
