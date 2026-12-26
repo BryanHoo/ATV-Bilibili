@@ -125,7 +125,13 @@ struct ToViewData: PlayableData, Codable {
     let pic: URL?
     let pubdate: Int
     let duration: Int
+    let progress: Int?
+    let page: HistoryData.HistoryPage?
     let stat: Stat?
+
+    var watchProgress: WatchProgress? {
+        WatchProgress(id: watchID, position: progress, duration: page?.duration ?? duration)
+    }
 
     var durationString: String {
         let formatter = DateComponentsFormatter()

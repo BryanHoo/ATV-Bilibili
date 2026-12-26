@@ -23,6 +23,7 @@ final class VideoPlayerDiscoveryInfoViewController: UIViewController {
     }
 
     struct DiscoveryDisplayData: DisplayData {
+        let watchID: WatchID?
         let title: String
         let ownerName: String
         let pic: URL?

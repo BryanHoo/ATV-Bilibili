@@ -137,7 +137,8 @@ final class VideoPlayerInfoTabsPlugin: NSObject, CommonPlayerPlugin {
 
     private func makeViewEntry(from playInfo: PlayInfo) -> VideoPlayerDiscoveryInfoViewController.Entry {
         VideoPlayerDiscoveryInfoViewController.Entry(playInfo: playInfo,
-                                                     displayData: VideoPlayerDiscoveryInfoViewController.DiscoveryDisplayData(title: playInfo.title ?? "",
+                                                     displayData: VideoPlayerDiscoveryInfoViewController.DiscoveryDisplayData(watchID: WatchID(aid: playInfo.aid, epid: playInfo.epid),
+                                                                                                                              title: playInfo.title ?? "",
                                                                                                                               ownerName: playInfo.ownerName ?? "",
                                                                                                                               pic: playInfo.coverURL))
     }

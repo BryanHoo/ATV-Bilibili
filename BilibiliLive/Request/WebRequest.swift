@@ -341,10 +341,13 @@ extension WebRequest {
         try await request(url: EndPoint.userEpisodeInfo, parameters: ["ep_id": epid])
     }
 
+    @MainActor
     static func requestHistory(complete: (([HistoryData]) -> Void)?) {
+        let store = AccountManager.shared.watchProgress
         request(url: "https://api.bilibili.com/x/v2/history") {
             (result: Result<[HistoryData], RequestError>) in
-            if let data = try? result.get() {
+            if let data = try? result.get(), store === AccountManager.shared.watchProgress {
+                store.merge(data.compactMap(\.watchProgress))
                 complete?(data)
             }
         }
@@ -732,7 +735,11 @@ extension WebRequest.UpSpaceInfo: AvatarProviding {
 
 struct HistoryData: DisplayData, Codable {
     struct HistoryPage: Codable, Hashable {
-        let cid: Int
+        let duration: Int?
+    }
+
+    struct Bangumi: Codable, Hashable {
+        let ep_id: Int?
     }
 
     let pic: URL?
@@ -744,7 +751,8 @@ struct HistoryData: DisplayData, Codable {
     let duration: Int
     let view_at: Int
     let stat: Stat?
-    //    let bangumi: BangumiData?
+    let page: HistoryPage?
+    let bangumi: Bangumi?
 
     // displayData
     let title: String
@@ -760,11 +768,15 @@ struct HistoryData: DisplayData, Codable {
         DateFormatter.relativeTimeStringFor(timestamp: view_at)
     }
 
+    var watchID: WatchID? { WatchID(aid: aid, epid: bangumi?.ep_id) }
+    // 多 P 稿件的 progress 对应最后观看的一 P，顶层 duration 是所有分 P 的总时长。
+    private var watchDuration: Int { page?.duration ?? duration }
+    var watchProgress: WatchProgress? {
+        WatchProgress(id: watchID, position: progress, duration: watchDuration, viewedAt: view_at)
+    }
+
     var overlay: DisplayOverlay? {
-        let leftItems = [DisplayOverlay.DisplayOverlayItem]()
-        var rightItems = [DisplayOverlay.DisplayOverlayItem]()
-        rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: "\(TimeInterval(progress).timeString())/\(TimeInterval(duration).timeString())"))
-        return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)
+        DisplayOverlay(leftItems: [], historyDuration: watchDuration)
     }
 
     struct Stat: Codable, Hashable {
@@ -798,6 +810,8 @@ struct FavData: PlayableData, Codable {
     var aid: Int {
         return id
     }
+
+    var watchID: WatchID? { ogv == nil ? WatchID(aid: aid) : nil }
 
     var cid: Int {
         return 0
@@ -892,6 +906,7 @@ struct VideoDetail: Codable, Hashable {
             }
 
             struct UgcVideoInfo: Codable, Hashable, DisplayData {
+                var watchID: WatchID? { WatchID(aid: aid) }
                 var ownerName: String { "" }
                 var pic: URL? { arc.pic }
                 let id: Int

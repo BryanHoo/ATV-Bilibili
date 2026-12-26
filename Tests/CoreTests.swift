@@ -24,6 +24,7 @@ enum CoreTests {
         try await testMediaBytePipe()
         try await testDownloadBudget()
         await testVideoSequence()
+        testWatchProgress()
         try testAccounts()
         precondition([3, 1, 3, 2].uniqued() == [3, 1, 2])
         precondition([3, 2, 4, 3, 5].uniqued(excluding: [1, 2]) == [3, 4, 5])
@@ -45,7 +46,30 @@ enum CoreTests {
                 precondition(from == (times.firstIndex { $0 >= target } ?? times.count))
             }
         }
-        print("媒体传输、账号迁移、登出恢复、列表去重、播放序列、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+        print("媒体传输、账号迁移、登出恢复、列表去重、播放序列、观看进度、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+    }
+
+    @MainActor
+    static func testWatchProgress() {
+        let id = WatchID.video(42)
+        for position in [nil, 0, -2] {
+            precondition(WatchProgress(id: id, position: position, duration: 120) == nil)
+        }
+        precondition(WatchProgress(id: id, position: 12, duration: 0) == nil)
+        precondition(WatchProgress(id: WatchID(aid: 0), position: 30, duration: 120) == nil)
+        precondition(WatchProgress(id: id, position: 121, duration: 120)?.fraction == 1)
+
+        let store = WatchProgressStore()
+        let finished = WatchProgress(id: id, position: -1, duration: 120, viewedAt: 10)!
+        let replay = WatchProgress(id: id, position: 30, duration: 120, viewedAt: 20)!
+        store.merge([finished])
+        precondition(store[id]?.fraction == 1)
+        store.merge([replay])
+        // 历史响应晚到，不能覆盖重看位置。同号番剧单集也不能复用普通视频的进度。
+        store.merge([finished])
+        precondition(store[id]?.fraction == 0.25)
+        precondition(WatchID(aid: 0, epid: 42) == .episode(42) && store[.episode(42)] == nil)
+        precondition(WatchProgressStore()[id] == nil)
     }
 
     static func testMediaBytePipe() async throws {

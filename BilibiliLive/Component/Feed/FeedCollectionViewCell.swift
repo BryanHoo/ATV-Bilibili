@@ -17,10 +17,9 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
 
     private let titleLabel = MarqueeLabel()
     private let upLabel = UILabel()
-    private let imageView = UIImageView()
+    private lazy var imageView = BLVideoCoverView(cell: self)
     private let infoView = UIView()
     private let avatarView = UIImageView()
-    private let overlayView = BLOverlayView()
 
     override var focusShadowRect: CGRect? { imageView.frame }
 
@@ -35,17 +34,6 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
             make.leading.trailing.top.equalToSuperview()
             make.height.equalTo(imageView.snp.width).dividedBy(BLTheme.Layout.mediaAspectRatio)
         }
-        imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
-        imageView.clipsToBounds = true
-        imageView.contentMode = .scaleAspectFill
-        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
-
-        contentView.addSubview(overlayView)
-        overlayView.snp.makeConstraints { make in
-            make.edges.equalTo(imageView)
-        }
-        overlayView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
-        overlayView.clipsToBounds = true
 
         contentView.addSubview(infoView)
         infoView.snp.makeConstraints { make in
@@ -103,12 +91,7 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
 
     func setup(data: any DisplayData) {
         titleLabel.text = data.title
-        if let overlay = data.overlay {
-            overlayView.isHidden = false
-            overlayView.configure(overlay)
-        } else {
-            overlayView.isHidden = true
-        }
+        imageView.configure(with: data)
         let metaText = [data.ownerName, data.date].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         upLabel.text = metaText
         accessibilityLabel = [data.title, metaText].filter { !$0.isEmpty }.joined(separator: "，")
@@ -160,6 +143,7 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         onLongPress = nil
+        imageView.setProgress(for: nil)
         imageView.kf.cancelDownloadTask()
         avatarView.kf.cancelDownloadTask()
         imageView.image = nil

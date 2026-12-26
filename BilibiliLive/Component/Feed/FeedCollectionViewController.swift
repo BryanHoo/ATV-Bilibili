@@ -16,12 +16,16 @@ protocol DisplayData: Hashable, AvatarProviding {
     var avatar: URL? { get }
     var date: String? { get }
     var overlay: DisplayOverlay? { get }
+    var watchID: WatchID? { get }
+    var watchProgress: WatchProgress? { get }
 }
 
 extension DisplayData {
     var avatar: URL? { return nil }
     var date: String? { return nil }
     var overlay: DisplayOverlay? { return nil }
+    var watchID: WatchID? { nil }
+    var watchProgress: WatchProgress? { nil }
 }
 
 struct AnyDispplayData: Hashable {
@@ -41,14 +45,9 @@ struct AnyDispplayData: Hashable {
 
 struct DisplayOverlay {
     var leftItems: [DisplayOverlayItem]
-    var rightItems: [DisplayOverlayItem]
+    var rightItems: [DisplayOverlayItem] = []
     var badge: DisplayOverlayBadge?
-
-    init(leftItems: [DisplayOverlayItem], rightItems: [DisplayOverlayItem] = [], badge: DisplayOverlayBadge? = nil) {
-        self.leftItems = leftItems
-        self.rightItems = rightItems
-        self.badge = badge
-    }
+    var historyDuration: Int?
 
     struct DisplayOverlayItem {
         var icon: String?

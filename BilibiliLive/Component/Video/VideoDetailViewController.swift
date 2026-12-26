@@ -906,7 +906,7 @@ extension VideoDetailViewController {
 
 class RelatedVideoCell: BLMotionCollectionViewCell {
     let titleLabel = MarqueeLabel()
-    let imageView = UIImageView()
+    private lazy var imageView = BLVideoCoverView(cell: self)
 
     override var focusShadowRect: CGRect? { imageView.frame }
 
@@ -919,10 +919,6 @@ class RelatedVideoCell: BLMotionCollectionViewCell {
             make.top.left.right.equalToSuperview()
             make.height.equalTo(imageView.snp.width).dividedBy(BLTheme.Layout.mediaAspectRatio)
         }
-        imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
-        imageView.clipsToBounds = true
-        imageView.contentMode = .scaleAspectFill
-        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
 
         titleLabel.snp.makeConstraints { make in
             make.left.right.bottom.equalToSuperview()
@@ -937,6 +933,7 @@ class RelatedVideoCell: BLMotionCollectionViewCell {
     }
 
     func update(data: any DisplayData) {
+        imageView.setProgress(for: data.watchID)
         titleLabel.text = data.title
         accessibilityLabel = data.title
         imageView.kf.setImage(with: data.pic, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))), .cacheOriginalImage])
@@ -963,6 +960,7 @@ class RelatedVideoCell: BLMotionCollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageView.setProgress(for: nil)
         imageView.kf.cancelDownloadTask()
         imageView.image = nil
         stopScroll()

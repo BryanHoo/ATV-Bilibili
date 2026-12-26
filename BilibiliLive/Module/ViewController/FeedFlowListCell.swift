@@ -16,10 +16,9 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
     override var surfaceRole: SurfaceRole { .overlayRow }
 
     private let currentIndicator = UIImageView(image: UIImage(systemName: "play.fill"))
-    private let imageView = UIImageView()
+    private lazy var imageView = BLVideoCoverView(cell: self)
     private let titleLabel = UILabel()
     private let metaLabel = UILabel()
-    private let overlayView = BLOverlayView()
 
     override func setup() {
         super.setup()
@@ -33,16 +32,7 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
             make.leading.top.bottom.equalToSuperview().inset(14)
             make.width.equalTo(170)
         }
-        imageView.cornerConfiguration = .corners(radius: .fixed(BLTheme.Radius.mediaCard))
-        imageView.clipsToBounds = true
-        imageView.contentMode = .scaleAspectFill
-        imageView.backgroundColor = BLTheme.Color.mediaPlaceholder
-
-        imageView.addSubview(overlayView)
-        overlayView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
-        }
-        overlayView.fontSize = 18
+        imageView.overlayView.fontSize = 18
 
         contentView.addSubview(titleLabel)
         currentIndicator.tintColor = BLTheme.Color.primaryText
@@ -74,6 +64,7 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
     }
 
     func configure(with item: FeedFlowItem) {
+        imageView.setProgress(for: WatchID(aid: item.aid, epid: item.epid))
         titleLabel.text = item.title
         metaLabel.text = item.listMetaText
         accessibilityLabel = [item.title, item.listMetaText].filter { !$0.isEmpty }.joined(separator: "，")
@@ -97,8 +88,8 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
             rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: item.durationText))
         }
 
-        overlayView.configure(DisplayOverlay(leftItems: leftItems, rightItems: rightItems))
-        overlayView.isHidden = leftItems.isEmpty && rightItems.isEmpty
+        imageView.overlayView.configure(DisplayOverlay(leftItems: leftItems, rightItems: rightItems))
+        imageView.overlayView.isHidden = leftItems.isEmpty && rightItems.isEmpty
     }
 
     override func updateConfiguration(using state: UICellConfigurationState) {
@@ -114,6 +105,7 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        imageView.setProgress(for: nil)
         imageView.kf.cancelDownloadTask()
         onLongPress = nil
     }

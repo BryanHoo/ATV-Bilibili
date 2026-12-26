@@ -52,6 +52,10 @@ class BLTabBarViewController: UITabBarController, UIGestureRecognizerDelegate {
         Settings.bootstrapTabBarPlacementModelIfNeeded()
         NotificationCenter.default.addObserver(self, selector: #selector(handleTabBarPagesDidChange), name: .tabBarPagesDidChange, object: nil)
         reloadTabs(animated: false)
+        // 推荐、搜索等列表本身不带观看进度。进入主界面时共用一份最近历史，避免逐卡请求。
+        if !(selectedViewController is HistoryViewController) {
+            WebRequest.requestHistory(complete: nil)
+        }
     }
 
     private var listToReset: UICollectionView? {

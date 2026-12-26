@@ -351,6 +351,7 @@ extension WebRequest {
 
 struct SearchResult: Decodable, Hashable {
     struct Video: Codable, Hashable, DisplayData {
+        var watchID: WatchID? { WatchID(aid: aid) }
         let type: String
         let author: String
         let upic: String

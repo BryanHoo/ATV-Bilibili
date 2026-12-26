@@ -368,6 +368,8 @@ extension WebRequest {
 }
 
 struct DynamicFeedData: Codable, PlayableData, DisplayData {
+    var watchID: WatchID? { WatchID(aid: aid, epid: modules.module_dynamic.major?.pgc?.epid) }
+
     var aid: Int {
         if let str = modules.module_dynamic.major?.archive?.aid {
             return Int(str) ?? 0

@@ -19,7 +19,13 @@ final class AccountManager {
     private let storage = UserDefaults.standard
 
     private var storedAccounts: [Account] = []
-    private var activeMID: Int?
+    private(set) var watchProgress = WatchProgressStore()
+    private var activeMID: Int? {
+        didSet {
+            // 切换账号时连同进度缓存一起换掉，旧请求和画中画播放器仍只持有原来的缓存。
+            if activeMID != oldValue { watchProgress = WatchProgressStore() }
+        }
+    }
 
     private init() {}
 

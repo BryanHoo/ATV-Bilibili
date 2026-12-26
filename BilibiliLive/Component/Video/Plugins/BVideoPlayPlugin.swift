@@ -16,6 +16,9 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     private let playInfo: PlayInfo
     private let playData: PlayerDetailData
     private let playMode: VideoPlayerMode
+    private let progressStore: WatchProgressStore
+    private let watchID: WatchID?
+    private var didReachEnd = false
     private let minimizeStalling: Bool
     private let isMuted: Bool
     private let mediaWarmupManager: PlayerMediaWarmupManager?
@@ -80,6 +83,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     private var loadTask: Task<Void, Never>?
     private var loadGeneration = 0
 
+    @MainActor
     init(playInfo: PlayInfo,
          detailData: PlayerDetailData,
          playMode: VideoPlayerMode,
@@ -90,10 +94,19 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         self.playInfo = playInfo
         playData = detailData
         self.playMode = playMode
+        progressStore = AccountManager.shared.watchProgress
+        watchID = WatchID(aid: detailData.aid, epid: detailData.epid)
         self.minimizeStalling = minimizeStalling
         self.isMuted = isMuted
         self.mediaWarmupManager = mediaWarmupManager
         currentQualityId = playData.videoPlayURLInfo.quality
+
+        // 预览也会取到服务端续播点。只补齐最近历史之外的记录，不计入预览本身的播放时间。
+        if let info = detailData.playerInfo, info.last_play_cid == detailData.cid,
+           let progress = WatchProgress(id: watchID, position: info.playTimeInSecond, duration: detailData.videoPlayURLInfo.dash.duration)
+        {
+            progressStore.merge([progress])
+        }
     }
 
     deinit {
@@ -139,7 +152,12 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     }
 
     func playerDidStart(player _: AVPlayer) {
+        didReachEnd = false
         startNetworkLogging()
+    }
+
+    func playerDidEnd(player _: AVPlayer) {
+        didReachEnd = true
     }
 
     func playerDidCleanUp(player: AVPlayer) {
@@ -384,7 +402,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
 
     func playerDidDismiss(playerVC: AVPlayerViewController) {
         guard playMode != .preview else { return }
-        guard let currentTime = playerVC.player?.currentTime().seconds, currentTime > 0 else { return }
+        guard let currentTime = playerVC.player?.currentTime().seconds, currentTime.isFinite, currentTime > 0 else { return }
         WebRequest.reportWatchHistory(aid: playData.aid, cid: playData.cid, currentTime: Int(currentTime), epid: playData.epid, seasonId: playData.seasonId, subType: playData.subType)
     }
 
@@ -399,7 +417,15 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     }
 
     func playerWillCleanUp(playerVC: AVPlayerViewController) {
-        invalidatePendingLoad(tearingDown: true)
+        defer { invalidatePendingLoad(tearingDown: true) }
+        // 连播切换视频时不会触发 playerDidDismiss，在旧播放器解绑前统一记录，跳过自动预览。
+        guard playMode != .preview, let player = playerVC.player else { return }
+        let duration = playData.videoPlayURLInfo.dash.duration
+        let position = didReachEnd ? duration : Int(exactly: player.currentTime().seconds.rounded(.down))
+        guard let position, position > 0,
+              let progress = WatchProgress(id: watchID, position: position, duration: duration,
+                                           viewedAt: Int(Date().timeIntervalSince1970)) else { return }
+        Task { @MainActor [progressStore] in progressStore.merge([progress]) }
     }
 
     private func startLoad(urlInfo: VideoPlayURLInfo,
