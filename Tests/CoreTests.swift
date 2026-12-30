@@ -32,6 +32,9 @@ enum CoreTests {
         testStreamSelection()
         testLiveLines()
         testRequestErrors()
+        try testBiliResponse()
+        testVideoThumbnails()
+        testDurationFormatting()
         try testUpSpaceAuthors()
         try testIndexRangeResponse()
         testSIDX()
@@ -303,6 +306,54 @@ enum CoreTests {
         precondition(RequestError.statusFail(code: -404, message: "视频不存在").localizedDescription.contains("视频不存在"))
         precondition(RequestError.timeout.localizedDescription.contains("超时"))
         precondition(!RequestError.decodeFail(message: "internal").localizedDescription.contains("internal"))
+    }
+
+    static func testDurationFormatting() {
+        let reference = DateComponentsFormatter()
+        reference.unitsStyle = .positional
+        reference.zeroFormattingBehavior = .pad
+        for seconds: TimeInterval in [0, 9, 60, 61.5, 3599, 3600, 3601, 86399, 86400, 360001] {
+            reference.allowedUnits = seconds >= 3600 ? [.hour, .minute, .second] : [.minute, .second]
+            precondition(seconds.timeString() == reference.string(from: seconds))
+        }
+    }
+
+    static func testVideoThumbnails() {
+        let original = "https://i0.hdslb.com/bfs/archive/cover.jpg"
+        let thumbnail = original + "@360w.jpg"
+        precondition(URL(string: original)?.videoThumbnailURL?.absoluteString == thumbnail)
+        precondition(URL(string: "//i0.hdslb.com/bfs/archive/cover.jpg")?.videoCoverURL?.absoluteString == original)
+        precondition(URL(string: "http://i0.hdslb.com/bfs/archive/cover.jpg")?.videoThumbnailURL?.absoluteString == thumbnail)
+        for url in [thumbnail, original + "?sign=123", original + ".gif",
+                    "https://fakehdslb.com/bfs/a.jpg", "https://i0.hdslb.com/images/a.jpg"]
+        {
+            precondition(URL(string: url)!.videoThumbnailURL == nil)
+        }
+    }
+
+    static func testBiliResponse() throws {
+        struct Login: Decodable { let authCode: String }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let login = Data(#"{"code":"0","data":{"auth_code":"abc"}}"#.utf8)
+        let value = try BiliResponse<Login>.decode(login, decoder: decoder).get()
+        precondition(value.authCode == "abc")
+        let lists = Data(#"{"code":0,"data":[1],"result":[2,3]}"#.utf8)
+        let episodes = try BiliResponse<[Int]>.decode(lists, dataObj: "result").get()
+        precondition(episodes == [2, 3])
+        for code in [-101, -352, -10403, 86039] {
+            let error = Data("{\"code\":\(code),\"message\":\"失败\"}".utf8)
+            guard case let .failure(.statusFail(received, message)) = BiliResponse<Login>.decode(error) else {
+                preconditionFailure("业务错误必须优先于数据解码")
+            }
+            precondition(received == code && message == "失败")
+        }
+        let challenge = Data(#"{"code":0,"result":{"v_voucher":"challenge"}}"#.utf8)
+        guard case .failure(.verificationRequired) = BiliResponse<Login>.decode(challenge, dataObj: "result", checkVoucher: true),
+              case .failure(.decodeFail) = BiliResponse<Login>.decode(challenge, dataObj: "result"),
+              case .failure(.decodeFail) = BiliResponse<Login>.decode(Data("{}".utf8)),
+              case .failure(.decodeFail) = BiliResponse<Login>.decode(Data("invalid".utf8))
+        else { preconditionFailure("验证挑战和格式错误必须区分") }
     }
 
     static func testIndexRangeResponse() throws {

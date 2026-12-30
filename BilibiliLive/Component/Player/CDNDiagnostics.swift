@@ -9,7 +9,7 @@ import Foundation
 /// 主动实测各 CDN 候选节点的吞吐。
 ///
 /// 用固定大小的 Range 请求实测各 CDN 候选吞吐。
-/// 静态域名分级已不再承担选速职责（仅 PCDN 垫底），起播 sidx 也只验证连通性。
+/// 仅供手动测速和卡顿恢复使用，起播由 SIDX 下载选择可用线路。
 enum CDNDiagnostics {
     struct ProbeResult {
         let url: String
@@ -36,10 +36,6 @@ enum CDNDiagnostics {
 
     /// 菜单手动测速 / 运行时切换：较大样本，结果更稳
     private static let fullProbeBytes = 2 * 1024 * 1024
-    /// 起播择优：小样本，控制在几百毫秒级，不拖慢起播
-    private static let quickProbeBytes = 128 * 1024
-    @MainActor private static var recentProbe: (host: String, uptime: TimeInterval)?
-
     private static let session: Session = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
@@ -48,50 +44,10 @@ enum CDNDiagnostics {
         return Session(configuration: config)
     }()
 
-    private static let quickSession: Session = {
-        let config = URLSessionConfiguration.ephemeral
-        // 两个候选同时起跑，共用约 400ms 的起播预算，超时后由 SIDX 按原顺序尝试。
-        config.timeoutIntervalForRequest = 0.4
-        config.timeoutIntervalForResource = 0.4
-        config.headers = HTTPHeaders(["User-Agent": Keys.userAgent])
-        return Session(configuration: config)
-    }()
-
     /// 逐个实测所有候选，返回原始结果供调用方自行判断（如运行时健康检测比较吞吐）。
     /// 顺序测而非并发：并发会让候选互相抢带宽导致结果失真。
     static func probeAll(urls: [String]) async -> [ProbeResult] {
         await probeAll(urls: urls, bytes: fullProbeBytes, session: session)
-    }
-
-    // 只复用近期成功的主机名，签名 URL 和索引仍由本次播放独立获取。
-    @MainActor
-    static func pickFastestHost(urls: [String]) async -> String? {
-        guard urls.count > 1, !Task.isCancelled else { return nil }
-        if let recentProbe, ProcessInfo.processInfo.systemUptime - recentProbe.uptime < 120,
-           urls.contains(where: { URLComponents(string: $0)?.host == recentProbe.host })
-        {
-            return recentProbe.host
-        }
-
-        // 起播比较完成同一段数据的总耗时，包含建连时间。手动测速仍按顺序测吞吐量。
-        let winner = await withTaskGroup(of: String?.self, returning: String?.self) { group in
-            for url in urls.prefix(2) {
-                group.addTask {
-                    let result = await probe(url: url, bytes: quickProbeBytes, session: quickSession)
-                    return result.error == nil ? URLComponents(string: url)?.host : nil
-                }
-            }
-            for await host in group {
-                if let host {
-                    group.cancelAll()
-                    return host
-                }
-            }
-            return nil
-        }
-        guard let winner, !Task.isCancelled else { return nil }
-        recentProbe = (winner, ProcessInfo.processInfo.systemUptime)
-        return winner
     }
 
     /// 测速并把结果写进日志，返回适合直接显示的文本。

@@ -219,26 +219,16 @@ enum WebRequest {
                                       complete: ((Result<T, RequestError>) -> Void)?)
     {
         let complete = RequestSession.deliver(complete)
-        decodeJSON(method: method, url: url, parameters: parameters, headers: headers, dataObj: dataObj, noCookie: noCookie, register: register) { response in
-            switch response {
-            case let .success(data):
-                // 取流接口可能返回业务成功但只包含验证挑战，不能当成普通视频数据解码。
-                if T.self == VideoPlayURLInfo.self, !data["v_voucher"].stringValue.isEmpty {
-                    complete(.failure(.verificationRequired))
-                    return
-                }
-                do {
-                    let data = try data.rawData()
-                    let object = try (decoder ?? JSONDecoder()).decode(T.self, from: data)
-                    complete(.success(object))
-                } catch let err {
-                    Logger.warn("decode fail: \(err)")
-                    complete(.failure(.decodeFail(message: err.localizedDescription + String(describing: err))))
-                }
-            case let .failure(err):
-                Logger.warn("request fail: \(err)")
-                complete(.failure(err))
+        requestData(method: method, url: url, parameters: parameters, headers: headers, noCookie: noCookie, register: register) { response in
+            let result = response.flatMap {
+                BiliResponse<T>.decode($0, decoder: decoder ?? JSONDecoder(), dataObj: dataObj,
+                                       checkVoucher: T.self == VideoPlayURLInfo.self)
             }
+            if case let .failure(error) = result {
+                if case .statusFail(-352, _) = error { WbiKeysCache.shared.keys = nil }
+                Logger.warn("request fail: \(error)")
+            }
+            complete(result)
         }
     }
 
@@ -923,10 +913,7 @@ struct VideoDetail: Codable, Hashable {
         }
 
         var durationString: String {
-            let formatter = DateComponentsFormatter()
-            formatter.allowedUnits = [.hour, .minute, .second]
-            formatter.unitsStyle = .brief
-            return formatter.string(from: TimeInterval(duration)) ?? ""
+            TimeInterval(duration).timeString(style: .brief)
         }
     }
 

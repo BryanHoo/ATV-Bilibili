@@ -435,7 +435,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
     func prewarmPrimaryVideoIndex() async {
         guard let firstVideo = videoInfo.first else { return }
-        _ = await segmentInfoCache.sidx(from: firstVideo.info, preferredHost: preferredHost)
+        _ = await segmentInfoCache.sidx(from: firstVideo.info, preferredHost: preferredHost, raceBackup: effectiveTransportMode == .direct)
     }
 
     func cancelPendingIndexLoads() {
@@ -515,9 +515,10 @@ private extension BilibiliVideoResourceLoaderDelegate {
         }
         if urlStr.hasPrefix(URLs.customDashPrefix), let index = Int(customUrl.lastPathComponent), videoInfo.indices.contains(index) {
             let info = videoInfo[index]
+            let raceBackup = effectiveTransportMode == .direct && info.info == videoInfo.first?.info
             load(loadingRequest) { [weak self, segmentInfoCache, preferredHost] in
                 // 同一索引可能被预热和其他请求共享，只取消当前等待者的后续工作。
-                let index = await segmentInfoCache.sidx(from: info.info, preferredHost: preferredHost)
+                let index = await segmentInfoCache.sidx(from: info.info, preferredHost: preferredHost, raceBackup: raceBackup)
                 guard let self, !Task.isCancelled else { throw CancellationError() }
                 let playlist = await getVideoPlayList(info: info, sidxResult: index)
                 return { self.report(loadingRequest, content: playlist) }
@@ -879,7 +880,7 @@ extension VideoPlayURLInfo.DashInfo.DashMediaInfo {
     }
 }
 
-// 测速和播放列表共用同一组有序候选，避免探测的 CDN 与起播视频流不匹配。
+// 播放列表的首选视频流同时用于索引预热。
 extension VideoPlayURLInfo.DashInfo {
     func playbackVideos(maxQuality: Int?, streamIndex: Int?) -> [DashMediaInfo] {
         if let streamIndex, video.indices.contains(streamIndex) {
@@ -935,12 +936,13 @@ actor SidxDownloader {
     private let maxEntries: Int
     private var cache: [VideoPlayURLInfo.DashInfo.DashMediaInfo: CacheEntry] = [:]
     private var accessOrder: [VideoPlayURLInfo.DashInfo.DashMediaInfo] = []
+    private var primaryHost: String?
 
     init(maxEntries: Int = 16) {
         self.maxEntries = maxEntries
     }
 
-    func sidx(from info: VideoPlayURLInfo.DashInfo.DashMediaInfo, preferredHost: String? = nil) async -> SidxResult? {
+    func sidx(from info: VideoPlayURLInfo.DashInfo.DashMediaInfo, preferredHost: String?, raceBackup: Bool) async -> SidxResult? {
         if let cached = cache[info] {
             touch(info)
             switch cached {
@@ -956,7 +958,7 @@ actor SidxDownloader {
         let token = UUID()
         let task = Task<SidxResult?, Never> {
             guard !Task.isCancelled else { return nil }
-            return await downloadSidx(info: info, preferredHost: preferredHost)
+            return await downloadSidx(info: info, preferredHost: preferredHost ?? primaryHost, raceBackup: raceBackup)
         }
 
         cache[info] = .inProgress(token: token, task: task)
@@ -970,6 +972,7 @@ actor SidxDownloader {
         }
         if let sidx {
             cache[info] = .ready(sidx)
+            if raceBackup { primaryHost = URLComponents(string: sidx.url)?.host }
         } else {
             cache[info] = nil
             accessOrder.removeAll { $0 == info }
@@ -987,9 +990,10 @@ actor SidxDownloader {
         }
         cache.removeAll()
         accessOrder.removeAll()
+        primaryHost = nil
     }
 
-    private func elapsedMs(since date: Date) -> Int {
+    private static func elapsedMs(since date: Date) -> Int {
         Int(Date().timeIntervalSince(date) * 1000)
     }
 
@@ -1008,38 +1012,61 @@ actor SidxDownloader {
         }
     }
 
-    private func downloadSidx(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, preferredHost: String? = nil) async -> SidxResult? {
+    private func downloadSidx(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, preferredHost: String?, raceBackup: Bool) async -> SidxResult? {
         guard let range = info.indexByteRange else { return nil }
         var urls = info.playableURLs
-        // sidx 只有几 KB，探测到的只是延迟不是吞吐；运行时如果发现当前 host 扛不住实际码率，
-        // 由外部指定 preferredHost 时强制优先试这个 host
-        if let preferredHost,
-           let idx = urls.firstIndex(where: { URLComponents(string: $0)?.host == preferredHost })
-        {
+        // 显式切线和本次播放已选中的主机优先，仍保留三条线路的失败回退。
+        if let preferredHost, let idx = urls.firstIndex(where: { URLComponents(string: $0)?.host == preferredHost }) {
             urls.insert(urls.remove(at: idx), at: 0)
         }
-        for url in urls.prefix(3) {
-            guard !Task.isCancelled else { return nil }
-            let host = URLComponents(string: url)?.host ?? url
-            let start = Date()
-            // 部分 CDN 忽略 Range 并返回整文件。收到响应头就拒绝，继续尝试备用节点。
-            let request = Self.session.request(url, headers: [
-                "Range": "bytes=\(range.start)-\(range.end)",
-                "Referer": "https://www.bilibili.com/",
-            ]).onHTTPResponse(on: .global(qos: .userInitiated)) { response, finish in
-                finish(range.matchesPartialResponse(response) ? .allow : .cancel)
-            }
-            if let res = try? await request.serializingData().result.get(),
-               res.count == range.length,
-               !Task.isCancelled,
-               let segment = SidxParseUtil.processIndexData(data: res),
-               !segment.segments.isEmpty
+        var candidates = urls.prefix(3)
+        guard let first = candidates.popFirst(), !Task.isCancelled else { return nil }
+        return await withTaskGroup(of: SidxResult?.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await Self.fetchIndex(url: first, range: range) }
+            // 直连首选视频不再额外下载 128 KiB 测速。首个索引超过 150ms 未返回时，
+            // 让备用线路同时尝试一次。显式切线、超大索引和代理流量仍按顺序回退。
+            if raceBackup, preferredHost == nil, range.length <= 128 * 1024, let backup = candidates.first,
+               URLComponents(string: first)?.host != URLComponents(string: backup)?.host
             {
-                Logger.info("sidx ok in \(elapsedMs(since: start))ms from \(host)")
-                return SidxResult(sidx: segment, url: url, indexBytes: res)
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    return nil
+                }
             }
-            Logger.warn("sidx download failed in \(elapsedMs(since: start))ms on \(host), try next url")
+            // 每次失败立即补一条线路，计时器只额外触发一次，最多两路并发。
+            for await result in group {
+                guard !Task.isCancelled else { return nil }
+                if let result { return result }
+                if let next = candidates.popFirst() {
+                    group.addTask { await Self.fetchIndex(url: next, range: range) }
+                }
+            }
+            return nil
         }
+    }
+
+    private static func fetchIndex(url: String, range: MediaByteRange) async -> SidxResult? {
+        guard !Task.isCancelled else { return nil }
+        let host = URLComponents(string: url)?.host ?? url
+        let start = Date()
+        // 部分 CDN 忽略 Range 并返回整文件。收到响应头就拒绝，继续尝试备用节点。
+        let request = Self.session.request(url, headers: [
+            "Range": "bytes=\(range.start)-\(range.end)",
+            "Referer": "https://www.bilibili.com/",
+        ]).onHTTPResponse(on: .global(qos: .userInitiated)) { response, finish in
+            finish(range.matchesPartialResponse(response) ? .allow : .cancel)
+        }
+        if let res = try? await request.serializingData().result.get(),
+           res.count == range.length,
+           !Task.isCancelled,
+           let segment = SidxParseUtil.processIndexData(data: res),
+           !segment.segments.isEmpty
+        {
+            Logger.info("sidx ok in \(elapsedMs(since: start))ms from \(host)")
+            return SidxResult(sidx: segment, url: url, indexBytes: res)
+        }
+        if !Task.isCancelled { Logger.warn("sidx download failed in \(elapsedMs(since: start))ms on \(host)") }
         return nil
     }
 }

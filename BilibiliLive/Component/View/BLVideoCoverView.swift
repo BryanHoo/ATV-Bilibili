@@ -1,7 +1,9 @@
+import Kingfisher
 import UIKit
 
 /// 三种列表封面共用图层顺序，进度始终位于统计文字的渐变遮罩之上。
 final class BLVideoCoverView: UIImageView {
+    static let thumbnailProcessor = DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))
     private weak var cell: UICollectionViewCell?
     private let store = AccountManager.shared.watchProgress
     private var watchID: WatchID?
@@ -37,6 +39,20 @@ final class BLVideoCoverView: UIImageView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func loadThumbnail(_ url: URL?) {
+        kf.cancelDownloadTask()
+        let original = url?.videoCoverURL
+        var options: KingfisherOptionsInfo = [.processor(Self.thumbnailProcessor)]
+        if let original, let thumbnail = original.videoThumbnailURL {
+            // 缩略图沿用原图的键和列表处理器，详情页可直接命中首帧，高清原图仍单独缓存。
+            let resource = KF.ImageResource(downloadURL: thumbnail, cacheKey: original.cacheKey)
+            options.append(.alternativeSources([.network(original)]))
+            kf.setImage(with: resource, options: options)
+        } else {
+            kf.setImage(with: original, options: options)
+        }
     }
 
     func configure(with data: any DisplayData) {

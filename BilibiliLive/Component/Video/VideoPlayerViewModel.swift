@@ -51,7 +51,7 @@ class VideoPlayerViewModel {
     private var initialPlayerInfo: InitialPlayerInfo?
     private var cancellable = Set<AnyCancellable>()
     private var loadTask: Task<Void, Never>?
-    private var danmuLoadTask: Task<Void, Never>?
+    private weak var danmuProvider: VideoDanmuProvider?
     private var loadGeneration = 0
 
     init(playInfo: PlayInfo,
@@ -86,16 +86,14 @@ class VideoPlayerViewModel {
     }
 
     func cancelLoading() {
-        danmuLoadTask?.cancel()
-        danmuLoadTask = nil
+        danmuProvider?.stop()
         loadTask?.cancel()
         loadTask = nil
         loadGeneration += 1
     }
 
     private func startLoad(for requestedPlayInfo: PlayInfo) {
-        danmuLoadTask?.cancel()
-        danmuLoadTask = nil
+        danmuProvider?.stop()
         loadTask?.cancel()
         loadGeneration += 1
         let generation = loadGeneration
@@ -116,26 +114,11 @@ class VideoPlayerViewModel {
             let (resolvedPlayInfo, data) = try await loadVideoInfo(for: requestedPlayInfo)
             guard !Task.isCancelled, loadGeneration == generation else { return }
 
-            let danmuProvider = VideoDanmuProvider(enableDanmuFilter: Settings.enableDanmuFilter,
-                                                   enableDanmuRemoveDup: Settings.enableDanmuRemoveDup)
-            // Previews do not install a danmaku plugin. For other modes, install
-            // an initialized provider without blocking media setup on its requests.
-            if playMode != .preview {
-                let startPos = data.playerStartPos ?? 0
-                danmuProvider.prepareVideo(cid: data.cid, startPos: startPos)
-                danmuLoadTask = Task {
-                    await danmuProvider.loadInitialDanmu(startPos: startPos)
-                }
-            }
-            guard !Task.isCancelled, loadGeneration == generation else { return }
-
             playInfo = resolvedPlayInfo
             videoDetail = data.detail
             BiliBiliUpnpDMR.shared.sendVideoSwitch(aid: resolvedPlayInfo.aid, cid: data.cid)
             cancellable.removeAll()
-            let plugins = generatePlayerPlugin(data,
-                                               playInfo: resolvedPlayInfo,
-                                               danmuProvider: danmuProvider)
+            let plugins = generatePlayerPlugin(data, playInfo: resolvedPlayInfo)
             guard !Task.isCancelled, loadGeneration == generation else { return }
             loadResult.send(.success(plugins))
         } catch is CancellationError {
@@ -315,10 +298,7 @@ class VideoPlayerViewModel {
         }
     }
 
-    private func generatePlayerPlugin(_ data: PlayerDetailData,
-                                      playInfo: PlayInfo,
-                                      danmuProvider: VideoDanmuProvider) -> [CommonPlayerPlugin]
-    {
+    private func generatePlayerPlugin(_ data: PlayerDetailData, playInfo: PlayInfo) -> [CommonPlayerPlugin] {
         let playplugin = BVideoPlayPlugin(playInfo: playInfo,
                                           detailData: data,
                                           playMode: playMode,
@@ -333,7 +313,13 @@ class VideoPlayerViewModel {
             return [playplugin]
         }
 
-        let danmu = DanmuViewPlugin(provider: danmuProvider)
+        let provider = VideoDanmuProvider(cid: data.cid, duration: data.videoPlayURLInfo.dash.duration,
+                                          enableDanmuFilter: Settings.enableDanmuFilter,
+                                          enableDanmuRemoveDup: Settings.enableDanmuRemoveDup)
+        danmuProvider = provider
+        // 关闭弹幕时不抢占起播带宽。中途开启后，由首次可见的播放时间回调加载当前位置。
+        if Defaults.shared.showDanmu { provider.preload(startPos: data.playerStartPos ?? 0) }
+        let danmu = DanmuViewPlugin(provider: provider)
         let upnp = BUpnpPlugin(duration: data.detail?.View.duration)
         let debug = DebugPlugin()
         debug.additionDebugInfo = { [weak playplugin] in

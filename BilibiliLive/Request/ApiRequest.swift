@@ -68,14 +68,16 @@ enum ApiRequest {
         complete?(hasAccount)
     }
 
-    private static func requestJSON(_ url: URLConvertible,
-                                    method: HTTPMethod = .get,
-                                    parameters: Parameters = [:],
-                                    auth: Bool = true,
-                                    encoding: ParameterEncoding = URLEncoding.default,
-                                    register: ((DataRequest) -> Void)? = nil,
-                                    complete: ((Result<JSON, RequestError>) -> Void)? = nil)
+    static func request<T: Decodable>(_ url: URLConvertible,
+                                      method: HTTPMethod = .get,
+                                      parameters: Parameters = [:],
+                                      auth: Bool = true,
+                                      encoding: ParameterEncoding = URLEncoding.default,
+                                      decoder: JSONDecoder = JSONDecoder(),
+                                      register: ((DataRequest) -> Void)? = nil,
+                                      complete: ((Result<T, RequestError>) -> Void)?)
     {
+        let complete = RequestSession.deliver(complete)
         var parameters = parameters
         let requestToken = auth ? getToken() : nil
         if auth {
@@ -87,53 +89,19 @@ enum ApiRequest {
         request.responseData(queue: .global(qos: .userInitiated)) { response in
             switch response.result {
             case let .success(data):
-                let json = JSON(data)
-                let errorCode = json["code"].intValue
-                if errorCode != 0 {
-                    if errorCode == -101, let requestToken {
-                        DispatchQueue.main.async {
-                            // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
-                            guard getToken() == requestToken else { return }
-                            AccountManager.shared.handleAuthenticationFailure()
-                            if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
-                        }
+                let result = BiliResponse<T>.decode(data, decoder: decoder)
+                if case .failure(.statusFail(-101, _)) = result, let requestToken {
+                    DispatchQueue.main.async {
+                        // 已切换账号或刷新令牌时，旧请求的失败不能登出当前账号。
+                        guard getToken() == requestToken else { return }
+                        AccountManager.shared.handleAuthenticationFailure()
+                        if !AccountManager.shared.isLoggedIn { AppDelegate.shared.showLogin() }
                     }
-                    let message = json["message"].stringValue
-                    print(errorCode, message)
-                    complete?(.failure(.statusFail(code: errorCode, message: message)))
-                    return
                 }
-                complete?(.success(json))
+                complete(result)
             case let .failure(err):
                 print(err)
-                complete?(.failure(.networkFail))
-            }
-        }
-    }
-
-    static func request<T: Decodable>(_ url: URLConvertible,
-                                      method: HTTPMethod = .get,
-                                      parameters: Parameters = [:],
-                                      auth: Bool = true,
-                                      encoding: ParameterEncoding = URLEncoding.default,
-                                      decoder: JSONDecoder = JSONDecoder(),
-                                      register: ((DataRequest) -> Void)? = nil,
-                                      complete: ((Result<T, RequestError>) -> Void)?)
-    {
-        let complete = RequestSession.deliver(complete)
-        requestJSON(url, method: method, parameters: parameters, auth: auth, encoding: encoding, register: register) { result in
-            switch result {
-            case let .success(data):
-                do {
-                    let data = try data["data"].rawData()
-                    let object = try decoder.decode(T.self, from: data)
-                    complete(.success(object))
-                } catch let err {
-                    print(err)
-                    complete(.failure(.decodeFail(message: err.localizedDescription + String(describing: err))))
-                }
-            case let .failure(err):
-                complete(.failure(err))
+                complete(.failure(.networkFail))
             }
         }
     }
@@ -376,7 +344,8 @@ enum ApiRequest {
     }
 
     static func requestDislike(aid: Int, dislike: Bool) {
-        requestJSON("https://app.biliapi.net/x/v2/view/dislike", method: .post, parameters: ["aid": aid, "dislike": dislike ? 0 : 1])
+        request("https://app.biliapi.net/x/v2/view/dislike", method: .post,
+                parameters: ["aid": aid, "dislike": dislike ? 0 : 1]) { (_: Result<JSON?, RequestError>) in }
     }
 
     struct BangumiInfo: Codable, Hashable {

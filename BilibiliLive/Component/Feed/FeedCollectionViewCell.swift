@@ -96,11 +96,7 @@ class FeedCollectionViewCell: BLMotionCollectionViewCell {
         upLabel.text = metaText
         accessibilityLabel = [data.title, metaText].filter { !$0.isEmpty }.joined(separator: "，")
 
-        let cover = data.pic.flatMap { url in
-            url.scheme == nil ? URL(string: "https:\(url.absoluteString)") : url
-        }
-        // 详情页使用相同尺寸的处理结果，列表不再额外缓存原图。
-        imageView.kf.setImage(with: cover, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202)))])
+        imageView.loadThumbnail(data.pic)
         let avatar = data.avatar(size: 240)
         avatarView.isHidden = avatar == nil
         // 多个独立 processor 选项会互相覆盖，先降采样再裁圆。

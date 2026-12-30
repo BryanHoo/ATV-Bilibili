@@ -325,13 +325,10 @@ class VideoDetailViewController: UIViewController {
         upButton.title = preview.ownerName
         upButton.isHidden = preview.ownerName.isEmpty
 
-        let cover = preview.pic.flatMap { url in
-            url.scheme == nil ? URL(string: "https:\(url.absoluteString)") : url
-        }
+        let cover = preview.pic?.videoCoverURL
         // 列表页已将 360x202 封面缓存在内存中，同步命中可直接作为首帧封面与模糊底图。
-        let thumbProcessor = DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))
         let cachedCover = cover.flatMap {
-            ImageCache.default.retrieveImageInMemoryCache(forKey: $0.cacheKey, options: [.processor(thumbProcessor)])
+            ImageCache.default.retrieveImageInMemoryCache(forKey: $0.cacheKey, options: [.processor(BLVideoCoverView.thumbnailProcessor)])
         }
         if let cachedCover {
             coverImageView.image = cachedCover
@@ -936,7 +933,7 @@ class RelatedVideoCell: BLMotionCollectionViewCell {
         imageView.setProgress(for: data.watchID)
         titleLabel.text = data.title
         accessibilityLabel = data.title
-        imageView.kf.setImage(with: data.pic, options: [.processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))), .cacheOriginalImage])
+        imageView.loadThumbnail(data.pic)
     }
 
     override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {

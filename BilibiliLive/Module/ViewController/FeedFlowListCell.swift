@@ -69,11 +69,7 @@ final class FeedFlowListCell: BLControlCollectionViewCell {
         metaLabel.text = item.listMetaText
         accessibilityLabel = [item.title, item.listMetaText].filter { !$0.isEmpty }.joined(separator: "，")
 
-        // 侧栏封面宽 170pt，沿用首页的双倍尺寸和处理器，复用同一份缩略图缓存。
-        imageView.kf.cancelDownloadTask()
-        imageView.kf.setImage(with: item.coverURL, options: [
-            .processor(DownsamplingImageProcessor(size: CGSize(width: 360, height: 202))),
-        ])
+        imageView.loadThumbnail(item.coverURL)
 
         var leftItems = [DisplayOverlay.DisplayOverlayItem]()
         var rightItems = [DisplayOverlay.DisplayOverlayItem]()

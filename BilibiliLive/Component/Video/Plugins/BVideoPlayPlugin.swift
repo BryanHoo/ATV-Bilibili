@@ -406,16 +406,6 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         WebRequest.reportWatchHistory(aid: playData.aid, cid: playData.cid, currentTime: Int(currentTime), epid: playData.epid, seasonId: playData.seasonId, subType: playData.subType)
     }
 
-    /// 与资源加载器选主视频流的逻辑对齐，取出该流各 CDN host 的代表 URL，供起播轻量测速。
-    private func primaryCDNCandidates(from info: VideoPlayURLInfo, maxQuality: Int?, streamIndex: Int?) -> [String] {
-        guard let primary = info.dash.playbackVideos(maxQuality: maxQuality, streamIndex: streamIndex).first else { return [] }
-        var seenHosts = Set<String>()
-        return primary.playableURLs.filter { url in
-            guard let host = URLComponents(string: url)?.host else { return false }
-            return seenHosts.insert(host).inserted
-        }
-    }
-
     func playerWillCleanUp(playerVC: AVPlayerViewController) {
         defer { invalidatePendingLoad(tearingDown: true) }
         // 连播切换视频时不会触发 playerDidDismiss，在旧播放器解绑前统一记录，跳过自动预览。
@@ -549,25 +539,13 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         lastMaxQuality = maxQuality
         lastStreamIndex = streamIndex
 
-        var resolvedHost = preferredHost
-        // 加速模式使用下载器内的 CDN 动态调度，不再重复执行旧版起播测速
-        if resolvedHost == nil, mode != .accelerated {
-            let candidates = primaryCDNCandidates(from: urlInfo, maxQuality: maxQuality, streamIndex: streamIndex)
-            if let best = await CDNDiagnostics.pickFastestHost(urls: candidates) {
-                resolvedHost = best
-                Logger.info("[cdn] 起播选用 host: \(best)")
-            }
-        } else if mode == .accelerated {
-            Logger.info("[cdn] 加速模式：跳过起播测速，由下载器动态调度")
-        }
-
         try Task.checkCancellation()
         return try await PlayerMediaFactory.prepare(aid: playData.aid,
                                                     urlInfo: urlInfo,
                                                     playerInfo: playerInfo,
                                                     maxQuality: maxQuality,
                                                     streamIndex: streamIndex,
-                                                    preferredHost: resolvedHost,
+                                                    preferredHost: preferredHost,
                                                     transportMode: mode)
     }
 
