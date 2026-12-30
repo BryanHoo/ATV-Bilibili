@@ -12,13 +12,13 @@ fastlane build_simulator
 fastlane build_unsign_ipa
 ```
 
-There is no test suite. Build verification happens through the Xcode project. Use Xcode directly for development and debugging.
+Run `bash Tests/run.sh` for the Swift 6 core tests and local HTTP integration tests used by CI. Verify tvOS integration with Xcode. See [the state machine inventory](Tests/StateMachines.md) for owners, transitions, and regression checks.
 
 ## Architecture
 
 The app uses a layered architecture with a factory-based navigation system:
 
-**Entry Point:** `AppDelegate.swift` checks login state and routes to either `LoginViewController` (QR code auth) or `BLTabBarViewController`.
+**Entry Point:** `SceneDelegate.swift` restores the session, checks login state and routes to either `LoginViewController` (QR code auth) or `BLTabBarViewController`.
 
 **Module Layer** (`BilibiliLive/Module/`) — Feature-specific view controllers:
 - `Tabbar/` — Root navigation; `BLTabBarViewController` uses `TabBarPageFactory` to create tab VCs dynamically based on user-customizable ordering

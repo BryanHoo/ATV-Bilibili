@@ -180,19 +180,12 @@ enum ApiRequest {
             case var .success(res):
                 res.tokenInfo.expireDate = Date().addingTimeInterval(TimeInterval(res.tokenInfo.expiresIn))
                 let cookies = res.cookieInfo.toCookies()
-                CookieHandler.shared.saveCookie(list: cookies, syncWithAccount: false)
                 handler?(.success(token: res.tokenInfo, cookies: cookies))
             case let .failure(error):
                 switch error {
-                case let .statusFail(code, _):
-                    switch code {
-                    case 86038: handler?(.expire)
-                    case 86039: handler?(.waiting)
-                    default:
-                        break
-                    }
-                default:
-                    break
+                case .statusFail(86038, _): handler?(.expire)
+                case .statusFail(86039, _): handler?(.waiting)
+                default: handler?(.fail)
                 }
             }
         }

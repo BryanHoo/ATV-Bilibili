@@ -69,9 +69,8 @@ class LoginViewController: UIViewController {
         return label
     }()
 
-    var currentLevel: Int = 0, finalLevel: Int = 200
-    var timer: Timer?
-    var oauthKey: String = ""
+    private var login = QRLoginFlow()
+    private var timer: Timer?
 
     static func create() -> LoginViewController {
         LoginViewController()
@@ -91,6 +90,7 @@ class LoginViewController: UIViewController {
         super.viewWillDisappear(animated)
         qrcodeImageView.image = nil
         stopValidationTimer()
+        login.stop()
     }
 
     func generateQRCode(from string: String) -> UIImage? {
@@ -136,68 +136,57 @@ class LoginViewController: UIViewController {
         return UIImage(cgImage: scaledImage)
     }
 
-    func initValidation() {
-        timer?.invalidate()
+    private func initValidation() {
+        guard let id = login.begin() else { return }
+        stopValidationTimer()
+        qrcodeImageView.image = nil
         ApiRequest.requestLoginQR { [weak self] code, url in
-            guard let self else { return }
-            let image = self.generateQRCode(from: url)
-            self.qrcodeImageView.image = image
-            self.oauthKey = code
-            self.startValidationTimer()
-        }
-    }
-
-    func startValidationTimer() {
-        timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            self.currentLevel += 1
-            if self.currentLevel > self.finalLevel {
-                self.stopValidationTimer()
+            guard let self, login.receive(code, for: id) else { return }
+            qrcodeImageView.image = generateQRCode(from: url)
+            timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+                self?.pollLogin(id)
             }
-            self.loopValidation()
         }
     }
 
-    func stopValidationTimer() {
+    private func stopValidationTimer() {
         timer?.invalidate()
         timer = nil
     }
 
-    func didValidationSuccess() {
-        qrcodeImageView.image = nil
-        AppDelegate.shared.showTabBar()
-    }
-
-    func loopValidation() {
-        ApiRequest.verifyLoginQR(code: oauthKey) {
-            [weak self] state in
-            guard let self = self else { return }
+    private func pollLogin(_ id: Int) {
+        guard let code = login.poll(for: id) else { return }
+        ApiRequest.verifyLoginQR(code: code) { [weak self] state in
+            guard let self else { return }
             switch state {
             case .expire:
-                self.initValidation()
-            case .waiting:
-                break
+                guard login.finishPoll(for: id, authenticated: false) else { return }
+                initValidation()
+            case .waiting, .fail:
+                guard login.finishPoll(for: id, authenticated: false) else { return }
+                if login.exhausted { stopValidationTimer() }
             case let .success(token, cookies):
-                self.stopValidationTimer()
+                guard login.finishPoll(for: id, authenticated: true) else { return }
+                stopValidationTimer()
+                // 查询新账号资料需要本轮 Cookie。保存失败时 AccountManager 会恢复原账号。
+                CookieHandler.shared.saveCookie(list: cookies, syncWithAccount: false)
                 AccountManager.shared.registerAccount(token: token, cookies: cookies) { [weak self] saved in
+                    guard let self else { return }
                     guard saved else {
+                        login.stop()
                         let alert = UIAlertController(title: "无法保存账号", message: "钥匙串写入失败，请重新扫码。", preferredStyle: .alert)
-                        alert.addAction(UIAlertAction(title: "重试", style: .default) { _ in self?.initValidation() })
-                        self?.present(alert, animated: true)
+                        alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in self?.initValidation() })
+                        present(alert, animated: true)
                         return
                     }
-                    WebRequest.requestIndex {
-                        self?.didValidationSuccess()
+                    WebRequest.requestIndex { [weak self] in
+                        guard let self, view.window != nil else { return }
+                        qrcodeImageView.image = nil
+                        AppDelegate.shared.showTabBar()
                     }
                 }
-            case .fail:
-                break
             }
         }
-    }
-
-    @objc private func actionStart() {
-        initValidation()
     }
 
     private func setupUI() {
@@ -215,7 +204,7 @@ class LoginViewController: UIViewController {
         leftContainerView.addSubview(qrStackView)
 
         regenerateButton.onPrimaryAction = { [weak self] _ in
-            self?.actionStart()
+            self?.initValidation()
         }
 
         leftContainerView.snp.makeConstraints { make in

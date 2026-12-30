@@ -27,6 +27,7 @@ enum CoreTests {
         await testVideoSequence()
         testWatchProgress()
         testFeaturedContentFilter()
+        testQRLogin()
         try testAccounts()
         precondition([3, 1, 3, 2].uniqued() == [3, 1, 2])
         precondition([3, 2, 4, 3, 5].uniqued(excluding: [1, 2]) == [3, 4, 5])
@@ -52,6 +53,43 @@ enum CoreTests {
         checkBinaryData()
         checkTiming()
         print("媒体传输、账号迁移、登出恢复、列表去重、推荐筛选、播放序列、观看进度、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+    }
+
+    static func testQRLogin() {
+        var flow = QRLoginFlow()
+        let old = flow.begin()!
+        let current = flow.begin()!
+        precondition(flow.receive("new", for: current))
+        precondition(!flow.receive("old", for: old))
+        precondition(flow.poll(for: current) == "new")
+        precondition(flow.poll(for: current) == nil)
+
+        // 换码后旧验证可能先于本轮验证返回，不能写入旧账号或重启轮询。
+        let next = flow.begin()!
+        precondition(flow.receive("next", for: next))
+        precondition(flow.poll(for: next) == "next")
+        precondition(!flow.finishPoll(for: current, authenticated: true))
+        precondition(!flow.finishPoll(for: current, authenticated: false))
+        precondition(flow.finishPoll(for: next, authenticated: true))
+        precondition(!flow.finishPoll(for: next, authenticated: true))
+        precondition(flow.begin() == nil)
+        flow.stop()
+
+        let retry = flow.begin()!
+        precondition(flow.receive("retry", for: retry))
+        for _ in 1...201 {
+            precondition(flow.poll(for: retry) == "retry")
+            precondition(flow.finishPoll(for: retry, authenticated: false))
+        }
+        precondition(flow.exhausted && flow.poll(for: retry) == nil)
+        let fresh = flow.begin()!
+        precondition(flow.receive("fresh", for: fresh))
+        precondition(flow.poll(for: fresh) == "fresh")
+        flow.stop()
+        precondition(!flow.finishPoll(for: fresh, authenticated: true))
+        let cancelled = flow.begin()!
+        flow.stop()
+        precondition(!flow.receive("late", for: cancelled))
     }
 
     static func testFeaturedContentFilter() {
