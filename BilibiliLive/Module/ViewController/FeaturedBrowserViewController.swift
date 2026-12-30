@@ -5,7 +5,7 @@ private extension ApiRequest.FeedResp.Items {
     func toFeaturedFeedFlowItem(durationLimit: FeaturedDurationLimit) -> FeedFlowItem? {
         guard goto == "av", can_play == 1 else { return nil }
         if Settings.featuredContentSafetyFilterEnabled,
-           !FeaturedContentSafetyFilter.allows(feedItem: self)
+           !FeaturedContentSafetyFilter.allows([title, ownerName, desc, top_rcmd_reason, bottom_rcmd_reason])
         {
             return nil
         }

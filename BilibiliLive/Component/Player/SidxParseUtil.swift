@@ -25,10 +25,8 @@ enum SidxParseUtil {
         }
 
         func maxSegmentDuration() -> Int? {
-            if let duration = segments.map({ Double($0.duration) / Double(timescale) }).max() {
-                return Int(duration + 1)
-            }
-            return nil
+            guard let duration = segments.lazy.map(\.duration).max() else { return nil }
+            return Int(Double(duration) / Double(timescale) + 1)
         }
 
         // 同一文件内的 first_offset 相对 SIDX 盒尾，不能假定盒尾就是整个索引区间的末尾。
@@ -37,10 +35,13 @@ enum SidxParseUtil {
                   firstOffset <= Int.max - indexStart - boxEnd else { return nil }
             var offset = indexStart + boxEnd + firstOffset
             var result = ""
+            // 每段重复一次 URL，另为两行标签、常见长度的数字和换行预估 48 字节。
+            result.reserveCapacity(segments.count * (url.utf8.count + 48))
             for segment in segments {
                 guard segment.size <= Int.max - offset else { return nil }
-                result += "#EXTINF:\(Double(segment.duration) / Double(timescale)),\n"
-                result += "#EXT-X-BYTERANGE:\(segment.size)@\(offset)\n\(url)\n"
+                result += "#EXTINF:\(Double(segment.duration) / Double(timescale)),\n#EXT-X-BYTERANGE:\(segment.size)@\(offset)\n"
+                result += url
+                result += "\n"
                 offset += segment.size
             }
             return result
@@ -87,12 +88,17 @@ enum SidxParseUtil {
         guard let earliest = readTime(), let firstOffset = readTime(),
               bytes.readBigEndian(UInt16.self) != nil,
               let count = bytes.readBigEndian(UInt16.self), count > 0, Int(count) <= bytes.count / 12 else { return nil }
+        // 上方已校验整张表的长度。每项是三个紧排的大端 UInt32，直接按偏移读取，避免逐字段创建 Data 切片。
+        let entries = bytes.bytes
         var segments = [Sidx.SegmentInfo]()
-        for _ in 0..<count {
+        segments.reserveCapacity(Int(count))
+        for i in 0..<Int(count) {
+            let offset = i * 12
+            let size = UInt32(bigEndian: entries.unsafeLoadUnaligned(fromByteOffset: offset, as: UInt32.self))
+            let duration = UInt32(bigEndian: entries.unsafeLoadUnaligned(fromByteOffset: offset + 4, as: UInt32.self))
+            let sap = UInt32(bigEndian: entries.unsafeLoadUnaligned(fromByteOffset: offset + 8, as: UInt32.self))
             // 嵌套索引不能直接当作媒体分片，交给已有的备用线路和直连降级处理。
-            guard let size = bytes.readBigEndian(UInt32.self), size > 0, size < 0x80000000,
-                  let duration = bytes.readBigEndian(UInt32.self), duration > 0,
-                  let sap = bytes.readBigEndian(UInt32.self) else { return nil }
+            guard size > 0, size < 0x80000000, duration > 0 else { return nil }
             segments.append(.init(type: 0, size: Int(size), duration: Int(duration),
                                   sap: Int(sap >> 31), sap_type: Int((sap >> 28) & 7),
                                   sap_delta: Int(sap & 0x0fffffff)))

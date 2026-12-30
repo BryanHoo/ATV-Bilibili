@@ -70,15 +70,12 @@ enum FeaturedContentSafetyFilter {
 
     private static let rules = makeRules(rawKeywords)
 
-    private static let stylePackagingRules = makeRules([
+    private static let styleOrPersonaRules = makeRules([
         "试穿",
         "休息区",
         "养眼",
         "纯享",
         "放松一下眼睛",
-    ])
-
-    private static let personaRules = makeRules([
         "甜妹",
         "学姐",
         "姐姐",
@@ -95,57 +92,37 @@ enum FeaturedContentSafetyFilter {
         "微透",
     ])
 
-    static func allows(feedItem: ApiRequest.FeedResp.Items) -> Bool {
-        let texts = [
-            feedItem.title,
-            feedItem.ownerName,
-            feedItem.desc,
-            feedItem.top_rcmd_reason,
-            feedItem.bottom_rcmd_reason,
-        ]
-        return matchedRule(in: texts) == nil && matchedCombination(in: texts) == nil
-    }
-
-    private static func matchedRule(in texts: [String?]) -> String? {
+    static func allows(_ texts: [String?]) -> Bool {
+        // 各字段只清洗一次。单条规则不能跨字段拼接，组合规则的两个条件则可以分别命中。
+        var hasClothing = false
+        var hasStyleOrPersona = false
         for text in texts {
-            let normalizedText = normalize(text)
-            guard !normalizedText.isEmpty else { continue }
-            if let matchedRule = rules.first(where: { normalizedText.contains($0) }) {
-                return matchedRule
-            }
+            let value = normalize(text)
+            if containsAny(value, rules: rules) { return false }
+            hasClothing = hasClothing || containsAny(value, rules: clothingRules)
+            hasStyleOrPersona = hasStyleOrPersona || containsAny(value, rules: styleOrPersonaRules)
+            if hasClothing && hasStyleOrPersona { return false }
         }
-        return nil
+        return true
     }
 
-    private static func matchedCombination(in texts: [String?]) -> String? {
-        let normalizedTexts = texts.map(normalize).filter { !$0.isEmpty }
-        guard !normalizedTexts.isEmpty else { return nil }
-
-        let hasStylePackaging = containsAny(normalizedTexts, rules: stylePackagingRules)
-        let hasPersona = containsAny(normalizedTexts, rules: personaRules)
-        let hasClothing = containsAny(normalizedTexts, rules: clothingRules)
-
-        if hasStylePackaging && hasClothing {
-            return "style+clothing"
+    // 按首字符缩小候选集，避免为每个关键词重新搜索整段文字。
+    private static func containsAny(_ text: String, rules: [Character: [String]]) -> Bool {
+        for index in text.indices {
+            guard let candidates = rules[text[index]] else { continue }
+            if candidates.contains(where: { text[index...].hasPrefix($0) }) { return true }
         }
-        if hasPersona && hasClothing {
-            return "persona+clothing"
-        }
-        return nil
+        return false
     }
 
-    private static func containsAny(_ texts: [String], rules: [String]) -> Bool {
-        texts.contains { text in
-            rules.contains { text.contains($0) }
+    private static func makeRules(_ keywords: [String]) -> [Character: [String]] {
+        var rules = [Character: [String]]()
+        for keyword in keywords {
+            let value = normalize(keyword)
+            guard let first = value.first else { continue }
+            rules[first, default: []].append(value)
         }
-    }
-
-    private static func makeRules(_ keywords: [String]) -> [String] {
-        keywords.compactMap { keyword in
-            let normalizedValue = normalize(keyword)
-            guard !normalizedValue.isEmpty else { return nil }
-            return normalizedValue
-        }
+        return rules
     }
 
     private static func normalize(_ text: String?) -> String {

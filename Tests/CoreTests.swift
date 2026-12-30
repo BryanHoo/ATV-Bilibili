@@ -25,6 +25,7 @@ enum CoreTests {
         try await testDownloadBudget()
         await testVideoSequence()
         testWatchProgress()
+        testFeaturedContentFilter()
         try testAccounts()
         precondition([3, 1, 3, 2].uniqued() == [3, 1, 2])
         precondition([3, 2, 4, 3, 5].uniqued(excluding: [1, 2]) == [3, 4, 5])
@@ -49,7 +50,17 @@ enum CoreTests {
                 precondition(from == (times.firstIndex { $0 >= target } ?? times.count))
             }
         }
-        print("媒体传输、账号迁移、登出恢复、列表去重、播放序列、观看进度、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+        print("媒体传输、账号迁移、登出恢复、列表去重、推荐筛选、播放序列、观看进度、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
+    }
+
+    static func testFeaturedContentFilter() {
+        precondition(FeaturedContentSafetyFilter.allows([nil, "", "写", "真"]))
+        precondition(!FeaturedContentSafetyFilter.allows(["旅行<em>写</em> · 真集"]))
+        precondition(!FeaturedContentSafetyFilter.allows(["普通标题", "纯音乐与纯欲风格"]))
+        precondition(FeaturedContentSafetyFilter.allows(["试穿", "ＪＫ"]))
+        precondition(FeaturedContentSafetyFilter.allows(["细高跟"]))
+        precondition(!FeaturedContentSafetyFilter.allows(["试穿", nil, "细高跟"]))
+        precondition(!FeaturedContentSafetyFilter.allows(["微透", "ＪＫ"]))
     }
 
     @MainActor
@@ -390,6 +401,23 @@ enum CoreTests {
         precondition(index?.segments.first?.duration == 1500 && index?.maxSegmentDuration() == 2)
         precondition(index?.mediaPlaylist(indexStart: 1000, url: "clip") == "#EXTINF:1.5,\n#EXT-X-BYTERANGE:4096@1060\nclip\n")
         precondition(index?.mediaPlaylist(indexStart: Int.max, url: "clip") == nil)
+
+        // 在非对齐的切片中读取连续分片，检查最长时长、SAP 位域和累加后的字节偏移。
+        var pair = data
+        pair[3] = 56
+        pair[31] = 2
+        for word: UInt32 in [2048, 2000, 0xA0000007] {
+            withUnsafeBytes(of: word.bigEndian) { pair.append(contentsOf: $0) }
+        }
+        let unaligned = (Data([0]) + pair).dropFirst()
+        let parsed = SidxParseUtil.processIndexData(data: unaligned)
+        precondition(parsed?.maxSegmentDuration() == 3)
+        precondition(parsed?.segments.last?.sap_type == 2 && parsed?.segments.last?.sap_delta == 7)
+        precondition(parsed?.mediaPlaylist(indexStart: 1000, url: "clip") ==
+            "#EXTINF:1.5,\n#EXT-X-BYTERANGE:4096@1072\nclip\n#EXTINF:2.0,\n#EXT-X-BYTERANGE:2048@5168\nclip\n")
+        pair[44] = 0x80
+        precondition(SidxParseUtil.processIndexData(data: pair) == nil, "后续分片也必须拒绝嵌套索引")
+
         // 版本 1，前置 free 盒 + 64 位盒长，索引尾部之后还有额外字节。
         let extended: [UInt32] = [8, 0x66726565, 1, 0x73696478, 0, 60, 0x01000000, 1, 1000,
                                   1, 200, 0, 16, 1, 4096, 1500, 0x90000000, 0]
