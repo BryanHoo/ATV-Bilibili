@@ -4,10 +4,23 @@ cd "$(dirname "$0")/.."
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
-  BilibiliLive/AccountStore.swift BilibiliLive/Extensions/Array+..swift BilibiliLive/Extensions/Data+Binary.swift BilibiliLive/Component/Player/SidxParseUtil.swift BilibiliLive/Component/Player/MediaRangeTransport.swift BilibiliLive/Component/Player/MediaDownloadBudget.swift BilibiliLive/Component/Player/MediaBytePipe.swift \
-  BilibiliLive/Request/RequestError.swift BilibiliLive/Request/BiliResponse.swift BilibiliLive/Request/UpSpaceListData.swift BilibiliLive/Module/Live/LiveLineQueue.swift BilibiliLive/Component/Player/StreamMenuFormatting.swift \
-  BilibiliLive/Module/Live/LiveWSHeader.swift BilibiliLive/Component/Video/MaskProvider/MaskData.swift \
-  BilibiliLive/Module/ViewController/FeaturedContentSafetyFilter.swift BilibiliLive/Extensions/String.swift \
-  BilibiliLive/Component/Video/VideoSequenceProvider.swift BilibiliLive/Component/Video/WatchProgress.swift BilibiliLive/Extensions/URL+VideoCover.swift \
-  BilibiliLive/Extensions/TimeInterval+Extension.swift Tests/CoreTests.swift -o "$build/CoreTests"
-"$build/CoreTests"
+  BilibiliLive/{Keys,AccountStore}.swift \
+  BilibiliLive/Extensions/{Array+.,Data+Binary,Int,String,URL+VideoCover,TimeInterval+Extension}.swift \
+  BilibiliLive/Component/Player/{MediaRangeDownloader,MediaRangeTransport,MediaDownloadBudget,MediaBytePipe}.swift \
+  BilibiliLive/Component/Player/{BVideoUrlUtils,SidxParseUtil,StreamMenuFormatting}.swift \
+  BilibiliLive/Component/Video/{MaskProvider/MaskData,VideoSequenceProvider,WatchProgress}.swift \
+  BilibiliLive/Request/{BangumiInfo,DynamicFeedInfo,RequestError,BiliResponse,UpSpaceListData}.swift \
+  BilibiliLive/Module/Live/{LiveLineQueue,LiveWSHeader}.swift \
+  BilibiliLive/Module/ViewController/{FeaturedContentSafetyFilter,FeedFlowModels}.swift \
+  Tests/{CoreTests,Properties}.swift -o "$build/CoreTests"
+python3 Tests/RangeServer.py "$build/CoreTests"
+
+# Z3 对 sat 也会返回零。每一条性质都必须得到 unsat，缺失、未知和反例均令测试失败。
+if command -v z3 >/dev/null; then
+  expected=$(grep -c '^(check-sat)' Tests/Invariants.smt2)
+  z3 Tests/Invariants.smt2 | awk -v n="$expected" '
+    $0 != "unsat" { print "第 " NR " 项证明未通过", $0; exit 1 }
+    END { if (NR != n || !n) exit 1 }
+  '
+  echo "$expected 项整数不变量验证通过"
+fi

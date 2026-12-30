@@ -31,9 +31,6 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     let loaderQueue = DispatchQueue(label: "bilibili.resourceLoader")
     private var pendingLoads = [ObjectIdentifier: Task<Void, Never>]()
 
-    private var audioPlaylist = ""
-    private var videoPlaylist = ""
-    private var backupVideoPlaylist = ""
     private var masterPlaylist = ""
 
     private let badRequestErrorCode = 455
@@ -49,13 +46,10 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     // media-info cache key.
     private let segmentInfoCache = SidxDownloader(maxEntries: 16)
     private var hasAudioInMasterListAdded = false
-    private var audioRenditionIndex = 0
-    private(set) var playInfo: VideoPlayURLInfo?
     private var hasSubtitle = false
     private var hasPreferSubtitleAdded = false
     private var httpServer = HttpServer()
-    private var aid = 0
-    private(set) var httpPort = 0
+    private var httpPort = 0
     private(set) var isHDR = false
     /// 首选视频流的全部 CDN 候选，按 host 去重，供 CDNDiagnostics 实测
     private(set) var cdnCandidates = [String]()
@@ -64,15 +58,15 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     /// 最近一次生成媒体播放列表时实际选用的分片 host
     private(set) var currentSegmentHost: String?
     /// 实际传输模式（内部执行模式，非用户设置）。默认 .direct 保持原行为。
-    private(set) var transportMode: MediaTransportMode = .direct
+    private var transportMode: MediaTransportMode = .direct
     /// 播放器实际生效的传输模式：代理启动失败时播放列表已回退直连 URI，
     /// 此时按 .direct 处理，避免错误进入加速恢复流程。
     var effectiveTransportMode: MediaTransportMode {
-        transportMode == .direct ? .direct : (proxyAvailable ? transportMode : .direct)
+        proxyAvailable ? transportMode : .direct
     }
 
     /// 本地代理是否可用（服务器启动成功且已注册媒体）。不可用时播放列表回退直连。
-    private(set) var proxyAvailable = false
+    private var proxyAvailable = false
     /// 媒体代理注册表（线程安全，Swifter 同步 handler 与播放列表生成并发访问）。
     private let proxyRegistry = MediaProxyRegistry()
     private let diagLock = NSLock()
@@ -99,19 +93,11 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         diagLock.unlock()
     }
 
-    var infoDebugText: String {
-        let videoCodec = playInfo?.dash.video.map({ $0.codecs }).prefix(5).joined(separator: ",") ?? "nil"
-        let audioCodec = playInfo?.dash.audio?.map({ $0.codecs }).prefix(5).joined(separator: ",") ?? "nil"
-        return "video codecs: \(videoCodec), audio: \(audioCodec)"
-    }
-
-    // 黑名单：不支持的编码
-    // 注：经过测试，avc1.640034 (H.264 High 5.2) 在现代设备上是支持的，已移除
-    let videoCodecBlackList: [String] = []
-
     private func reset() {
         playlists.removeAll()
-        audioRenditionIndex = 0
+        videoInfo.removeAll()
+        hasPreferSubtitleAdded = false
+        isHDR = false
         hasAudioInMasterListAdded = false
         proxyAvailable = false
         proxyRegistry.removeAll()
@@ -133,11 +119,10 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     /// 3.17Mbps 的流被上调到 4.81Mbps。真实平均值仍通过 AVERAGE-BANDWIDTH 如实声明，
     /// 稳态选流靠它，所以这里的峰值宁可略高。
     private static func peakBandwidth(forAverage average: Int) -> Int {
-        return Int(Double(average) * 1.5)
+        return Int(exactly: (Double(average) * 1.5).rounded(.towardZero)) ?? average
     }
 
-    private func addVideoPlayBackInfo(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, url: String, duration: Int) {
-        // 黑名单已经在 setBilibili 中过滤了，这里不需要再检查
+    private func addVideoPlayBackInfo(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, url: String, duration: Int, streamIndex: Int) {
         let subtitlePlaceHolder = hasSubtitle ? ",SUBTITLES=\"subs\"" : ""
         let isDolby = info.id == MediaQualityEnum.quality_hdr_dolby.qn
         let isHDR10 = info.id == 125
@@ -179,10 +164,9 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         if supplementCodesc.count > 0 {
             supplementCodesc = ",SUPPLEMENTAL-CODECS=\"\(supplementCodesc)\""
         }
-        let streamIndexParam = playInfo?.dash.video.firstIndex(of: info).map { "&streamIndex=\($0)" } ?? ""
         let content = """
         #EXT-X-STREAM-INF:AUDIO="audio"\(subtitlePlaceHolder),CODECS="\(codecs)"\(supplementCodesc),RESOLUTION=\(info.width ?? 0)x\(info.height ?? 0),FRAME-RATE=\(framerate),BANDWIDTH=\(Self.peakBandwidth(forAverage: info.bandwidth)),AVERAGE-BANDWIDTH=\(info.bandwidth),VIDEO-RANGE=\(videoRange)
-        \(URLs.customDashPrefix)\(videoInfo.count)?codec=\(info.codecs)&rate=\(info.frame_rate ?? framerate)&width=\(info.width ?? 0)&host=\(URL(string: url)?.host ?? "none")&range=\(info.id)\(streamIndexParam)
+        \(URLs.customDashPrefix)\(videoInfo.count)?codec=\(info.codecs)&rate=\(info.frame_rate ?? framerate)&width=\(info.width ?? 0)&host=\(URL(string: url)?.host ?? "none")&range=\(info.id)&streamIndex=\(streamIndex)
 
         """
         masterPlaylist.append(content)
@@ -264,7 +248,6 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     }
 
     private func addAudioPlayBackInfo(info: VideoPlayURLInfo.DashInfo.DashMediaInfo, url: String, duration: Int) {
-        guard !videoCodecBlackList.contains(info.codecs) else { return }
         let isFirst = !hasAudioInMasterListAdded
         let defaultStr = isFirst ? "YES" : "NO"
 
@@ -281,40 +264,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
 
         // 只有在真正添加音轨时才更新状态
         hasAudioInMasterListAdded = true
-        audioRenditionIndex += 1
         videoInfo.append(PlaybackInfo(info: info, url: url, duration: duration))
-    }
-
-    private func addAudioPlayBackInfo(codec: String, bandwidth: Int, duration: Int, url: String) {
-        let isFirst = !hasAudioInMasterListAdded
-        let defaultStr = isFirst ? "YES" : "NO"
-
-        // 构建音轨名称
-        let bitrateKbps = bandwidth / 1000
-        let name = "音轨 (\(bitrateKbps)kbps)"
-
-        let content = """
-        #EXT-X-MEDIA:TYPE=AUDIO,DEFAULT=\(defaultStr),AUTOSELECT=YES,GROUP-ID="audio",LANGUAGE="zh",NAME="\(name)",URI="\(URLs.customPrefix)\(playlists.count)"
-
-        """
-        masterPlaylist.append(content)
-
-        // 只有在真正添加音轨时才更新状态
-        hasAudioInMasterListAdded = true
-        audioRenditionIndex += 1
-
-        let playList = """
-        #EXTM3U
-        #EXT-X-VERSION:6
-        #EXT-X-TARGETDURATION:\(duration)
-        #EXT-X-INDEPENDENT-SEGMENTS
-        #EXT-X-MEDIA-SEQUENCE:1
-        #EXT-X-PLAYLIST-TYPE:VOD
-        #EXTINF:\(duration)
-        \(url)
-        #EXT-X-ENDLIST
-        """
-        playlists.append(playList)
     }
 
     private func addSubtitleData(lang: String, name: String, duration: Int, url: String) {
@@ -351,23 +301,18 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     }
 
     func setBilibili(info: VideoPlayURLInfo, subtitles: [SubtitleData], aid: Int, maxQuality: Int? = nil, streamIndex: Int? = nil, preferredHost: String? = nil, transportMode: MediaTransportMode = .direct) {
-        playInfo = info
-        self.aid = aid
-        self.preferredHost = preferredHost
-        self.transportMode = transportMode
         reset()
-        // reset() 会清 proxyAvailable；恢复本会话的模式（reset 后设置，避免被清掉）
+        self.preferredHost = preferredHost
         self.transportMode = transportMode
         hasSubtitle = subtitles.count > 0
         let videos = info.dash.playbackVideos(maxQuality: maxQuality, streamIndex: streamIndex)
-            .filter { !videoCodecBlackList.contains($0.codecs) }
-        collectCDNCandidates(from: videos.first)
+        collectCDNCandidates(from: videos.first?.element)
 
         // 添加所有 CDN 节点的 URL，让 AVPlayer 自动选择最快的
         // 这样可以解决单个 CDN 节点速度慢的问题
-        for video in videos {
+        for (index, video) in videos {
             for url in video.playableURLs {
-                addVideoPlayBackInfo(info: video, url: url, duration: info.dash.duration)
+                addVideoPlayBackInfo(info: video, url: url, duration: info.dash.duration, streamIndex: index)
             }
         }
 
@@ -375,7 +320,7 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
             if let audios = info.dash.dolby?.audio {
                 // 只添加第一个杜比音频流的第一个 URL
                 if let firstAudio = audios.first,
-                   let firstUrl = BVideoUrlUtils.sortUrls(base: firstAudio.base_url, backup: firstAudio.backup_url).first
+                   let firstUrl = firstAudio.playableURLs.first
                 {
                     addAudioPlayBackInfo(info: firstAudio, url: firstUrl, duration: info.dash.duration)
                 }
@@ -419,9 +364,11 @@ class BilibiliVideoResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         }
 
         // i-frame
-        if let video = videos.last, let url = video.playableURLs.first {
+        if let video = videos.last?.element, let url = video.playableURLs.first,
+           let width = video.width, let height = video.height
+        {
             let media = """
-            #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=\(Self.peakBandwidth(forAverage: video.bandwidth)),RESOLUTION=\(video.width!)x\(video.height!),URI="\(URLs.customDashPrefix)\(videoInfo.count)"
+            #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=\(Self.peakBandwidth(forAverage: video.bandwidth)),RESOLUTION=\(width)x\(height),URI="\(URLs.customDashPrefix)\(videoInfo.count)"
 
             """
             masterPlaylist.append(media)
@@ -597,17 +544,16 @@ private extension BilibiliVideoResourceLoaderDelegate {
             let media = entry.info
             guard seen.insert(media).inserted else { continue }
             let candidates = media.playableURLs
-            guard !candidates.isEmpty else { continue }
-            let mode: MediaTransportMode = transportMode == .accelerated ? .accelerated : .proxy
-            let downloader = MediaRangeDownloader(candidates: candidates, referer: referer, mode: mode)
-            proxyRegistry.register(media: media, candidates: candidates, referer: referer, downloader: downloader)
+            guard let fallback = candidates.first else { continue }
+            let downloader = MediaRangeDownloader(candidates: candidates, referer: referer, mode: transportMode)
+            proxyRegistry.register(media: media, fallback: fallback, downloader: downloader)
         }
     }
 
     /// Swifter 同步 handler（运行在后台连接队列，禁止阻塞主线程）。
     /// 响应头发送前完成元信息验证；206 发送后只允许补齐剩余字节或截断触发播放器级恢复。
     /// 注意：handler 只持有注册表的不可变元信息快照（锁内一次性拷贝），
-    /// 不直接读取可变的 Entry，避免与 totalLength 更新竞争。
+    /// 避免与 totalLength 更新竞争。
     private func handleMediaProxyRequest(_ req: HttpRequest) -> HttpResponse {
         guard let mediaID = req.params[":id"], !mediaID.isEmpty else {
             return HttpResponse.badRequest(nil)
@@ -627,45 +573,17 @@ private extension BilibiliVideoResourceLoaderDelegate {
         let rangeHeader = req.headers["range"]
         let parsed = MediaRangeParsing.parse(header: rangeHeader, fileLength: entry.totalLength)
         switch parsed {
-        case .missing:
-            // 无 Range 的整文件请求：307 重定向回原 CDN，不伪造 206。
-            // 注意：Swifter 的 movedTemporarily 实际发送 307；AVPlayer 是否保留
-            // Range 语义跟随跳转仍需真机验证（见验收 P2）。
-            if let fallback = entry.candidates.first, URL(string: fallback) != nil {
-                return HttpResponse.movedTemporarily(fallback)
-            }
-            return HttpResponse.badRequest(nil)
-        case .multiUnsupported:
-            let headers = MediaRangeResponseHeaders.rangeNotSatisfiable(totalLength: entry.totalLength)
-            return HttpResponse.raw(416, "Range Not Satisfiable", headers, nil)
         case .invalid:
             return HttpResponse.badRequest(nil)
-        case let .unsatisfiable(total):
-            let headers = MediaRangeResponseHeaders.rangeNotSatisfiable(totalLength: total ?? entry.totalLength)
+        case .multiUnsupported, .unsatisfiable:
+            let headers = MediaRangeResponseHeaders.rangeNotSatisfiable(totalLength: entry.totalLength)
             return HttpResponse.raw(416, "Range Not Satisfiable", headers, nil)
-        case .openEnded, .suffix:
-            // 需 total 归一化；未知 total 时走直连重定向降级，不阻塞等待探测
-            if let total = entry.totalLength {
-                let normalized = MediaRangeParsing.normalizeUnbounded(parsed, fileLength: total)
-                if case let .single(range) = normalized {
-                    return serveVerifiedRange(range, entry: entry, mediaID: mediaID)
-                }
-                let headers = MediaRangeResponseHeaders.rangeNotSatisfiable(totalLength: total)
-                return HttpResponse.raw(416, "Range Not Satisfiable", headers, nil)
-            }
-            if let fallback = entry.candidates.first {
-                return HttpResponse.movedTemporarily(fallback)
-            }
-            return HttpResponse.badRequest(nil)
-        case let .single(range):
-            // 超出安全容量的请求降级直连（PR2 的流式输出仍以 16MiB 为单请求上限）
-            if range.length > 16 * 1024 * 1024 {
-                if let fallback = entry.candidates.first {
-                    return HttpResponse.movedTemporarily(fallback)
-                }
-                return HttpResponse.badRequest(nil)
-            }
+        case let .single(range) where range.length <= MediaRangeDownloader.singleRequestMemoryCap:
             return serveVerifiedRange(range, entry: entry, mediaID: mediaID)
+        case .missing, .openEnded, .suffix, .single:
+            // 整文件、未知总长的无界请求及超出内存预算的区间统一重定向到原 CDN。
+            guard URL(string: entry.fallback) != nil else { return HttpResponse.badRequest(nil) }
+            return HttpResponse.movedTemporarily(entry.fallback)
         }
     }
 
@@ -682,22 +600,8 @@ private extension BilibiliVideoResourceLoaderDelegate {
             // 后台同步排空：不阻塞主线程或 URLSession 回调线程
             assert(!Thread.isMainThread, "media proxy writer must not run on main thread")
             do {
-                while true {
-                    let chunk: Data?
-                    do {
-                        chunk = try pipe.readSync(maxLength: 64 * 1024, timeout: 30)
-                    } catch {
-                        streamTask.cancel()
-                        throw error
-                    }
-                    guard let chunk else { break }
-                    do {
-                        try writer.write(chunk)
-                    } catch {
-                        // 读取方关闭/超时/写入失败：立即取消生产者（幂等），截断连接
-                        streamTask.cancel()
-                        throw error
-                    }
+                while let chunk = try pipe.readSync(maxLength: 64 * 1024) {
+                    try writer.write(chunk)
                 }
             } catch {
                 streamTask.cancel()
@@ -739,42 +643,24 @@ private extension BilibiliVideoResourceLoaderDelegate {
 /// 不会竞争；downloader 自身是 actor，跨线程引用安全。
 final class MediaProxyRegistry: @unchecked Sendable {
     /// 不可变的单次请求视图。downloader 为 actor 引用，可在 handler 线程使用；
-    /// totalLength/candidates 为读取时刻的拷贝。
+    /// totalLength 和 fallback 为读取时刻的拷贝。
     struct MediaSnapshot {
-        let candidates: [String]
-        let referer: String
-        let downloader: MediaRangeDownloader
-        let totalLength: Int64?
-    }
-
-    private final class Entry {
-        let candidates: [String]
-        let referer: String
+        let fallback: String
         let downloader: MediaRangeDownloader
         var totalLength: Int64?
-        init(candidates: [String], referer: String, downloader: MediaRangeDownloader) {
-            self.candidates = candidates
-            self.referer = referer
-            self.downloader = downloader
-        }
-
-        func snapshot() -> MediaSnapshot {
-            MediaSnapshot(candidates: candidates, referer: referer,
-                          downloader: downloader, totalLength: totalLength)
-        }
     }
 
     private let lock = NSLock()
-    private var entries = [String: Entry]()
+    private var entries = [String: MediaSnapshot]()
     private var idByMedia = [VideoPlayURLInfo.DashInfo.DashMediaInfo: String]()
 
-    func register(media: VideoPlayURLInfo.DashInfo.DashMediaInfo, candidates: [String], referer: String, downloader: MediaRangeDownloader) {
+    func register(media: VideoPlayURLInfo.DashInfo.DashMediaInfo, fallback: String, downloader: MediaRangeDownloader) {
         lock.lock()
         defer { lock.unlock() }
         if idByMedia[media] != nil { return }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         idByMedia[media] = id
-        entries[id] = Entry(candidates: candidates, referer: referer, downloader: downloader)
+        entries[id] = MediaSnapshot(fallback: fallback, downloader: downloader)
     }
 
     func id(for media: VideoPlayURLInfo.DashInfo.DashMediaInfo) -> String? {
@@ -787,7 +673,7 @@ final class MediaProxyRegistry: @unchecked Sendable {
     func snapshot(for id: String) -> MediaSnapshot? {
         lock.lock()
         defer { lock.unlock() }
-        return entries[id]?.snapshot()
+        return entries[id]
     }
 
     /// 取指定媒体的下载器引用（actor，跨线程使用安全），用于设置信任锚点等。
@@ -812,57 +698,6 @@ final class MediaProxyRegistry: @unchecked Sendable {
     }
 }
 
-enum BVideoUrlUtils {
-    static func sortUrls(base: String, backup: [String]?) -> [String] {
-        var urls = [base]
-        if let backup {
-            urls.append(contentsOf: backup)
-        }
-        // 只把 PCDN 垫底；其余保持 API 返回顺序，具体快慢交给动态测速
-        return urls.enumerated()
-            .sorted { (tier($0.element), $0.offset) < (tier($1.element), $1.offset) }
-            .map(\.element)
-    }
-
-    // PCDN 特征：带端口，或已知的 P2P CDN 域名（部分 PCDN 域名不带端口，仅靠端口判断会漏）
-    static func isPCDN(_ urlString: String) -> Bool {
-        guard let components = URLComponents(string: urlString) else {
-            return false
-        }
-        if components.port != nil {
-            return true
-        }
-        guard let host = components.host?.lowercased() else {
-            return false
-        }
-        return host.hasSuffix("szbdyd.com") || host.hasSuffix("mcdn.bilivideo.cn")
-    }
-
-    /// 0 = 普通 CDN，1 = PCDN（仅作安全策略垫底，不再做 upos/akam 等静态速度假设）
-    static func tier(_ urlString: String) -> Int {
-        isPCDN(urlString) ? 1 : 0
-    }
-
-    static func convertVTTFormate(_ time: CGFloat) -> String {
-        let seconds = Int(time)
-        let hour = seconds / 3600
-        let min = (seconds % 3600) / 60
-        let second = CGFloat((seconds % 3600) % 60) + time - CGFloat(Int(time))
-        return String(format: "%02d:%02d:%06.3f", hour, min, second)
-    }
-
-    static func convertToVTT(subtitle: [SubtitleContent]) -> String {
-        var vtt = "WEBVTT\n\n"
-        for model in subtitle {
-            let from = convertVTTFormate(model.from)
-            let to = convertVTTFormate(model.to)
-            // hours:minutes:seconds.millisecond
-            vtt.append("\(from) --> \(to)\n\(model.content)\n\n")
-        }
-        return vtt
-    }
-}
-
 extension VideoPlayURLInfo.DashInfo.DashMediaInfo {
     /// 解析 DASH segment_base.index_range（"start-end"），供信任锚点使用。
     fileprivate var indexByteRange: MediaByteRange? {
@@ -882,32 +717,31 @@ extension VideoPlayURLInfo.DashInfo.DashMediaInfo {
 
 // 播放列表的首选视频流同时用于索引预热。
 extension VideoPlayURLInfo.DashInfo {
-    func playbackVideos(maxQuality: Int?, streamIndex: Int?) -> [DashMediaInfo] {
+    func playbackVideos(maxQuality: Int?, streamIndex: Int?) -> [(offset: Int, element: DashMediaInfo)] {
         if let streamIndex, video.indices.contains(streamIndex) {
-            return [video[streamIndex]]
+            return [(streamIndex, video[streamIndex])]
         }
         let limit = Settings.mediaQuality.qn
         let preferAvc = Settings.preferAvc
-        var candidates = video.filter { item in
+        // 排序和过滤时保留原始索引，避免为每个 CDN 地址重复反查整个 DASH 列表。
+        var candidates = video.enumerated().filter { _, item in
             if let maxQuality { return item.id == maxQuality }
             return item.id <= limit
         }
         // 只有同档确实提供 AVC 时才限制编码，否则保留 HEVC 和 AV1 按优先级回退。
         if preferAvc {
-            let avcIDs = Set(candidates.filter { $0.codecs.lowercased().hasPrefix("avc") }.map(\.id))
-            candidates.removeAll { avcIDs.contains($0.id) && !$0.codecs.lowercased().hasPrefix("avc") }
+            let avcIDs = Set(candidates.compactMap { $0.element.codecs.lowercased().hasPrefix("avc") ? $0.element.id : nil })
+            candidates.removeAll { avcIDs.contains($0.element.id) && !$0.element.codecs.lowercased().hasPrefix("avc") }
         }
         candidates.sort { lhs, rhs in
-            StreamMenuFormatting.isPreferredVODStream(
-                lhsId: lhs.id, lhsCodecs: lhs.codecs, lhsBandwidth: lhs.bandwidth,
-                rhsId: rhs.id, rhsCodecs: rhs.codecs, rhsBandwidth: rhs.bandwidth,
-                preferAvc: preferAvc
-            )
+            let a = lhs.element, b = rhs.element
+            return StreamMenuFormatting.vodPriority(a.id, a.codecs, a.bandwidth, preferAvc) >
+                StreamMenuFormatting.vodPriority(b.id, b.codecs, b.bandwidth, preferAvc)
         }
         guard let best = candidates.first else { return [] }
         if maxQuality != nil { return [best] }
         // 自适应保留 720p 以上的备选，低清视频仍需保留最高可用档。
-        return candidates.filter { $0.id == best.id || $0.id >= 64 }
+        return candidates.filter { $0.element.id == best.element.id || $0.element.id >= 64 }
     }
 }
 

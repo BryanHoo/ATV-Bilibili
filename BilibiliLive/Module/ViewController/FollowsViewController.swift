@@ -13,6 +13,7 @@ import UIKit
 final class FollowsViewController: UIViewController, BLTabBarContentVCProtocol {
     private let sidebar = UICollectionView(frame: .zero, collectionViewLayout: BLTheme.Layout.makeSidebarLayout())
     private var users = [WebRequest.FollowingUser]()
+    private var userIDs = Set<Int>()
     private var nextPage: Int? = 1
     private var loading = false
     private var loadFailed = false
@@ -84,8 +85,7 @@ final class FollowsViewController: UIViewController, BLTabBarContentVCProtocol {
             do {
                 let list = try await WebRequest.requestFollowing(page: page)
                 // 关注关系变化可能让相邻页重复，按 mid 去重，失败时保留原页码供重试。
-                var known = Set(users.map(\.mid))
-                let added = list.filter { known.insert($0.mid).inserted }
+                let added = list.filter { userIDs.insert($0.mid).inserted }
                 let start = users.count + 1
                 users.append(contentsOf: added)
                 nextPage = added.isEmpty ? nil : page + 1
@@ -186,19 +186,19 @@ final class FollowsGridViewController: StandardVideoCollectionViewController<Dyn
             try Task.checkCancellation()
             sourcePage += 1
             offset = info.offset
-            Logger.debug("request page\(sourcePage - 1) get count:\(info.videoFeeds.count) next offset:\(info.offset)")
-            if !info.videoFeeds.isEmpty || !info.has_more || info.offset == requestedOffset {
+            let videos = info.videoFeeds
+            Logger.debug("request page\(sourcePage - 1) get count:\(videos.count) next offset:\(info.offset)")
+            if !videos.isEmpty || !info.has_more || info.offset == requestedOffset {
                 nextSourcePage = sourcePage
                 lastOffset = offset
-                return info.videoFeeds
+                return videos
             }
         }
         return []
     }
 
     override func goDetail(with feed: DynamicFeedData) {
-        let epid = feed.modules.module_dynamic.major?.pgc?.epid
-        let detailVC = VideoDetailViewController.create(aid: feed.aid, cid: feed.cid, epid: epid, preview: feed)
+        let detailVC = VideoDetailViewController.create(aid: feed.aid, cid: feed.cid, epid: feed.epid, preview: feed)
         detailVC.present(from: self)
     }
 }
@@ -227,134 +227,22 @@ final class FollowsFeedFlowDataSource: FeedFlowDataSource {
         "\(ApiRequest.getToken()?.mid ?? 0)"
     }
 
-    private var lastOffset = ""
-    private var nextPage = 1
-    private var hasMore = true
-    private var seenItemKeys = Set<String>()
-
-    private struct LoadResult {
-        let items: [FeedFlowItem]
-        let lastOffset: String
-        let nextPage: Int
-        let hasMore: Bool
-        let seenItemKeys: Set<String>
-    }
+    private var pager = FeedFlowPager((offset: "", page: 1))
 
     func reset() {
-        lastOffset = ""
-        nextPage = 1
-        hasMore = true
-        seenItemKeys = []
-    }
-
-    func refreshFromStart(targetCount: Int, maxSourcePages: Int) async throws -> [FeedFlowItem] {
-        let result = try await loadMoreUntilTarget(targetCount: targetCount,
-                                                   maxSourcePages: maxSourcePages,
-                                                   startingOffset: "",
-                                                   startingPage: 1,
-                                                   startingHasMore: true,
-                                                   seenItemKeys: [])
-        commit(result)
-        return result.items
+        pager = FeedFlowPager((offset: "", page: 1))
     }
 
     func loadMoreItems(targetCount: Int, maxSourcePages: Int) async throws -> [FeedFlowItem] {
-        let result = try await loadMoreUntilTarget(targetCount: targetCount,
-                                                   maxSourcePages: maxSourcePages,
-                                                   startingOffset: lastOffset,
-                                                   startingPage: nextPage,
-                                                   startingHasMore: hasMore,
-                                                   seenItemKeys: seenItemKeys)
-        commit(result)
-        return result.items
-    }
-
-    private func loadMoreUntilTarget(targetCount: Int,
-                                     maxSourcePages: Int,
-                                     startingOffset: String,
-                                     startingPage: Int,
-                                     startingHasMore: Bool,
-                                     seenItemKeys: Set<String>) async throws -> LoadResult
-    {
-        guard startingHasMore else {
-            return LoadResult(items: [],
-                              lastOffset: startingOffset,
-                              nextPage: startingPage,
-                              hasMore: false,
-                              seenItemKeys: seenItemKeys)
+        try await pager.load(targetCount: targetCount, maxSourcePages: maxSourcePages) { cursor in
+            let info = try await WebRequest.requestFollowsFeed(offset: cursor.offset, page: cursor.page)
+            let more = info.has_more && info.offset != cursor.offset
+            return (info.items.compactMap(\.feedFlowItem), more ? (info.offset, cursor.page + 1) : nil)
         }
-
-        var pagesScanned = 0
-        var accepted = [FeedFlowItem]()
-        var resolvedOffset = startingOffset
-        var resolvedPage = startingPage
-        var resolvedHasMore = startingHasMore
-        var resolvedSeenItemKeys = seenItemKeys
-
-        while accepted.count < targetCount, pagesScanned < maxSourcePages, resolvedHasMore {
-            try Task.checkCancellation()
-            let requestedOffset = resolvedOffset
-            let info = try await WebRequest.requestFollowsFeed(offset: resolvedOffset, page: resolvedPage)
-            try Task.checkCancellation()
-            pagesScanned += 1
-            resolvedPage += 1
-            resolvedOffset = info.offset
-            resolvedHasMore = info.has_more && info.offset != requestedOffset
-
-            let newItems = info.videoFeeds
-                .compactMap(\.feedFlowItem)
-                .filter { resolvedSeenItemKeys.insert($0.identityKey).inserted }
-            accepted.append(contentsOf: newItems)
-        }
-
-        try Task.checkCancellation()
-        return LoadResult(items: accepted,
-                          lastOffset: resolvedOffset,
-                          nextPage: resolvedPage,
-                          hasMore: resolvedHasMore,
-                          seenItemKeys: resolvedSeenItemKeys)
-    }
-
-    private func commit(_ result: LoadResult) {
-        lastOffset = result.lastOffset
-        nextPage = result.nextPage
-        hasMore = result.hasMore
-        seenItemKeys = result.seenItemKeys
     }
 }
 
 extension WebRequest {
-    struct DynamicFeedInfo: Codable {
-        let items: [DynamicFeedData]
-        let offset: String
-        let update_num: Int
-        let update_baseline: String
-        let has_more: Bool
-
-        var videoFeeds: [DynamicFeedData] {
-            items.filter { $0.aid != 0 || $0.modules.module_dynamic.major?.pgc?.epid != nil }
-        }
-
-        enum CodingKeys: String, CodingKey {
-            case items, offset, update_num, update_baseline, has_more
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            items = try container.decode([DynamicFeedData].self, forKey: .items)
-            offset = try container.decode(String.self, forKey: .offset)
-            if let intVal = try? container.decode(Int.self, forKey: .update_num) {
-                update_num = intVal
-            } else if let strVal = try? container.decode(String.self, forKey: .update_num) {
-                update_num = Int(strVal) ?? 0
-            } else {
-                update_num = 0
-            }
-            update_baseline = try container.decode(String.self, forKey: .update_baseline)
-            has_more = try container.decode(Bool.self, forKey: .has_more)
-        }
-    }
-
     static func requestFollowsFeed(offset: String, page: Int) async throws -> DynamicFeedInfo {
         var parameters: [String: Any] = ["type": "all", "timezone_offset": "-480", "page": page]
         if let offset = Int(offset) {
@@ -367,38 +255,7 @@ extension WebRequest {
     }
 }
 
-struct DynamicFeedData: Codable, PlayableData, DisplayData {
-    var watchID: WatchID? { WatchID(aid: aid, epid: modules.module_dynamic.major?.pgc?.epid) }
-
-    var aid: Int {
-        if let str = modules.module_dynamic.major?.archive?.aid {
-            return Int(str) ?? 0
-        }
-        return 0
-    }
-
-    var cid: Int { 0 }
-
-    var title: String {
-        modules.module_dynamic.major?.archive?.title ?? modules.module_dynamic.major?.pgc?.title ?? ""
-    }
-
-    var ownerName: String {
-        modules.module_author.name
-    }
-
-    var pic: URL? {
-        URL(string: modules.module_dynamic.major?.archive?.cover ?? "") ?? modules.module_dynamic.major?.pgc?.cover
-    }
-
-    var avatar: URL? {
-        URL(string: modules.module_author.face)
-    }
-
-    var date: String? {
-        modules.module_author.pub_time
-    }
-
+extension DynamicFeedData: PlayableData {
     var overlay: DisplayOverlay? {
         var leftItems = [DisplayOverlay.DisplayOverlayItem]()
         var rightItems = [DisplayOverlay.DisplayOverlayItem]()
@@ -414,102 +271,5 @@ struct DynamicFeedData: Codable, PlayableData, DisplayData {
             rightItems.append(DisplayOverlay.DisplayOverlayItem(icon: nil, text: durationText))
         }
         return DisplayOverlay(leftItems: leftItems, rightItems: rightItems)
-    }
-
-    var feedFlowItem: FeedFlowItem? {
-        if aid > 0 {
-            return FeedFlowItem(aid: aid,
-                                title: title,
-                                ownerName: ownerName,
-                                coverURL: pic,
-                                avatarURL: avatar,
-                                durationText: modules.module_dynamic.major?.archive?.duration_text ?? "",
-                                viewCountText: modules.module_dynamic.major?.archive?.stat?.play ?? "",
-                                danmakuCountText: modules.module_dynamic.major?.archive?.stat?.danmaku ?? "",
-                                reasonText: date)
-        }
-
-        if let epid = modules.module_dynamic.major?.pgc?.epid, epid > 0 {
-            return FeedFlowItem(aid: 0,
-                                epid: epid,
-                                title: title,
-                                ownerName: ownerName,
-                                coverURL: pic,
-                                avatarURL: avatar,
-                                durationText: "",
-                                reasonText: date)
-        }
-
-        return nil
-    }
-
-    let type: String
-    let basic: Basic
-    let modules: Modules
-    let id_str: String
-
-    struct Basic: Codable, Hashable {
-        let comment_id_str: String
-        let comment_type: Int
-    }
-
-    struct Modules: Codable, Hashable {
-        let module_author: ModuleAuthor
-        let module_dynamic: ModuleDynamic
-
-        struct ModuleAuthor: Codable, Hashable {
-            let face: String
-            let mid: Int
-            let name: String
-            let pub_time: String
-        }
-
-        struct ModuleDynamic: Codable, Hashable {
-            let major: Major?
-
-            struct Major: Codable, Hashable {
-                let archive: Archive?
-                let pgc: Pgc?
-
-                struct Archive: Codable, Hashable {
-                    let aid: String?
-                    let cover: String?
-                    let desc: String?
-                    let title: String?
-                    let duration_text: String?
-                    let stat: Stat?
-
-                    struct Stat: Codable, Hashable {
-                        let danmaku: String?
-                        let play: String?
-                    }
-                }
-
-                struct Pgc: Codable, Hashable {
-                    let epid: Int?
-                    let title: String?
-                    let cover: URL?
-                    let jump_url: URL?
-
-                    enum CodingKeys: String, CodingKey {
-                        case epid, title, cover, jump_url
-                    }
-
-                    init(from decoder: Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .epid) {
-                            epid = intVal
-                        } else if let strVal = try? container.decodeIfPresent(String.self, forKey: .epid) {
-                            epid = Int(strVal)
-                        } else {
-                            epid = nil
-                        }
-                        title = try container.decodeIfPresent(String.self, forKey: .title)
-                        cover = try container.decodeIfPresent(URL.self, forKey: .cover)
-                        jump_url = try container.decodeIfPresent(URL.self, forKey: .jump_url)
-                    }
-                }
-            }
-        }
     }
 }

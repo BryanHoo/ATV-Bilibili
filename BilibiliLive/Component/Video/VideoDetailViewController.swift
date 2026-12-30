@@ -93,10 +93,8 @@ class VideoDetailViewController: UIViewController {
     }
 
     private var isBangumi = false
-    private var startTime = 0
     private var pages = [VideoPage]()
     private var replys: Replys?
-    private var subTitles: [SubtitleData]?
 
     private var allUgcEpisodes = [VideoDetail.Info.UgcSeason.UgcVideoInfo]()
 
@@ -399,7 +397,7 @@ class VideoDetailViewController: UIViewController {
                 isBangumi = true
                 let info = try await WebRequest.requestBangumiInfo(seasonID: seasonId)
                 subType = info.type
-                if let epi = info.episodes.first(where: { $0.id == info.user_status?.progress?.last_ep_id }) ?? info.episodes.first ?? info.section?.first?.episodes.first {
+                if let epi = info.user_status?.progress.flatMap({ info.findEpisodeById($0.last_ep_id) }) ?? info.episodes.first ?? info.section?.first?.episodes.first {
                     aid = epi.aid
                     cid = epi.cid
                     epid = epi.id
@@ -430,7 +428,7 @@ class VideoDetailViewController: UIViewController {
                 seasonId = info.season_id
                 subType = info.type
                 pages = info.episodes.map({ VideoPage(cid: $0.cid, page: $0.aid, epid: $0.id, from: "", part: $0.title + " " + $0.long_title) })
-                if let epi = info.episodes.first(where: { $0.id == epid }) {
+                if let epi = info.findEpisodeById(epid) {
                     updatePlayProgressIfNeeded(progress: info.user_status?.progress, episode: epi)
                 }
             }
@@ -1042,13 +1040,6 @@ class ContentDetailViewController: UIViewController {
     static func createDesp(content: String) -> ContentDetailViewController {
         let vc = ContentDetailViewController()
         vc.titleLabel.text = "简介"
-        vc.contentTextView.text = content
-        return vc
-    }
-
-    static func createReply(content: String) -> ContentDetailViewController {
-        let vc = ContentDetailViewController()
-        vc.titleLabel.text = "评论"
         vc.contentTextView.text = content
         return vc
     }

@@ -33,8 +33,7 @@ struct FeedFlowItem: Hashable {
          durationText: String = "",
          viewCountText: String = "",
          danmakuCountText: String = "",
-         reasonText: String? = nil,
-         identityKey: String? = nil)
+         reasonText: String? = nil)
     {
         self.aid = aid
         self.cid = cid
@@ -49,7 +48,7 @@ struct FeedFlowItem: Hashable {
         self.viewCountText = viewCountText
         self.danmakuCountText = danmakuCountText
         self.reasonText = reasonText
-        self.identityKey = identityKey ?? Self.makeIdentityKey(aid: aid, epid: epid, seasonId: seasonId)
+        identityKey = PlayInfo(aid: aid, epid: epid, seasonId: seasonId).contentIdentity
     }
 
     var playInfo: PlayInfo {
@@ -72,21 +71,41 @@ struct FeedFlowItem: Hashable {
     var listMetaText: String {
         ownerName.isEmpty ? durationText : ownerName
     }
+}
 
-    static func makeIdentityKey(aid: Int, epid: Int? = nil, seasonId: Int? = nil) -> String {
-        if let epid, epid > 0 {
-            return "epid-\(epid)"
-        }
-        if let seasonId, seasonId > 0 {
-            return "season-\(seasonId)"
-        }
-        return "aid-\(aid)"
+// 刷新时创建新实例，旧请求即使稍后返回也不会写入新列表的游标。
+@MainActor
+final class FeedFlowPager<Cursor> {
+    private var next: Cursor?
+    private var seen = Set<String>()
+
+    init(_ first: Cursor) {
+        next = first
     }
 
-    static func identityKey(for playInfo: PlayInfo) -> String {
-        makeIdentityKey(aid: playInfo.aid,
-                        epid: playInfo.epid,
-                        seasonId: playInfo.seasonId)
+    func load(targetCount: Int, maxSourcePages: Int, stopOnEmptyPage: Bool = false,
+              fetch: @MainActor (Cursor) async throws -> (items: [FeedFlowItem], next: Cursor?)) async throws -> [FeedFlowItem]
+    {
+        var cursor = next
+        var items = [FeedFlowItem]()
+        var added = Set<String>()
+        var scanned = 0
+        // 只暂存本批新增键，避免逐页复制全部历史。失败或取消时保留原游标，重试仍能取回整批。
+        while let current = cursor, items.count < targetCount, scanned < maxSourcePages {
+            try Task.checkCancellation()
+            let page = try await fetch(current)
+            try Task.checkCancellation()
+            scanned += 1
+            let before = items.count
+            for item in page.items where !seen.contains(item.identityKey) && added.insert(item.identityKey).inserted {
+                items.append(item)
+            }
+            cursor = stopOnEmptyPage && before == items.count ? nil : page.next
+        }
+        try Task.checkCancellation()
+        next = cursor
+        seen.formUnion(added)
+        return items
     }
 }
 
@@ -105,7 +124,6 @@ protocol FeedFlowDataSource: AnyObject {
     var trailingPrefetchTargetCount: Int { get }
     var trailingMaxSourcePages: Int { get }
     func reset()
-    func refreshFromStart(targetCount: Int, maxSourcePages: Int) async throws -> [FeedFlowItem]
     func loadMoreItems(targetCount: Int, maxSourcePages: Int) async throws -> [FeedFlowItem]
 }
 

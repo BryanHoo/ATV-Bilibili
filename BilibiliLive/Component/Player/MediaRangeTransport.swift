@@ -42,9 +42,13 @@ struct MediaByteRange: Equatable, Hashable, Sendable {
               let value = response.value(forHTTPHeaderField: "Content-Range"),
               let parsed = MediaRangeParsing.parseContentRange(value),
               parsed.range == self, parsed.total.map({ $0 > end }) ?? true else { return false }
+        return matchesContentLength(response)
+    }
+
+    func matchesContentLength(_ response: HTTPURLResponse) -> Bool {
         // 分块传输允许没有 Content-Length，下载完成后仍需校验实际字节数。
         guard let size = response.value(forHTTPHeaderField: "Content-Length") else { return true }
-        return Int64(size) == length
+        return MediaRangeParsing.parseNonNegativeInt64(size) == length
     }
 
     /// Content-Range 响应头值。total 未知时按 RFC 使用 *。
@@ -60,8 +64,6 @@ struct MediaByteRange: Equatable, Hashable, Sendable {
 enum MediaRangeError: Error, Equatable, Sendable {
     case invalidRange
     case unsatisfiable(total: Int64?)
-    case multiRangeUnsupported
-    case needsTotalLengthUnbounded(kind: UnboundedKind)
     case upstream(status: Int)
     case truncated
     case mismatch
@@ -69,11 +71,6 @@ enum MediaRangeError: Error, Equatable, Sendable {
     /// 全局并发预算在有界等待后仍无槽位。调用方不得无许可发送，
     /// 应按失败传播（由播放器级恢复做有预算的降级）。
     case budgetExhausted
-
-    enum UnboundedKind: Sendable, Equatable {
-        case openEnded(start: Int64)
-        case suffix(length: Int64)
-    }
 }
 
 /// Range 请求解析结果。
@@ -104,64 +101,41 @@ enum MediaRangeParsing {
             return .missing
         }
         // 仅支持 bytes 单位
-        let lower = header.lowercased()
-        guard lower.hasPrefix("bytes=") else { return .invalid }
+        guard header.prefix(6).lowercased() == "bytes=" else { return .invalid }
         let spec = String(header.dropFirst("bytes=".count)).trimmingCharacters(in: .whitespaces)
         guard !spec.isEmpty else { return .invalid }
         // 多个范围请求：不擅自拼接
         if spec.contains(",") {
             return .multiUnsupported
         }
-        // 期望 start-end / start- / -suffix 三种形态
-        if spec.hasPrefix("-") {
-            let suffixStr = String(spec.dropFirst()).trimmingCharacters(in: .whitespaces)
-            guard let suffix = parseNonNegativeInt64(suffixStr), suffix > 0 else { return .invalid }
+        let parts = spec.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return .invalid }
+        let left = parts[0].trimmingCharacters(in: .whitespaces)
+        let right = parts[1].trimmingCharacters(in: .whitespaces)
+        // 只有总长未知时才交给 CDN 处理无界请求，已知时直接归一化为闭区间。
+        let start: Int64
+        let end: Int64
+        if left.isEmpty {
+            guard let suffix = parseNonNegativeInt64(right), suffix > 0 else { return .invalid }
             guard let fileLength else { return .suffix(length: suffix) }
             guard fileLength > 0 else { return .unsatisfiable(total: fileLength) }
-            let take = min(suffix, fileLength)
-            let start = fileLength - take
-            let end = fileLength - 1
-            guard let range = try? MediaByteRange(start: start, end: end) else { return .invalid }
-            return .single(range)
-        }
-        let parts = spec.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 2 else { return .invalid }
-        let startStr = parts[0].trimmingCharacters(in: .whitespaces)
-        let endStr = parts[1].trimmingCharacters(in: .whitespaces)
-        guard let start = parseNonNegativeInt64(startStr) else { return .invalid }
-        if endStr.isEmpty {
-            // bytes=start-
-            if let fileLength {
-                guard fileLength > 0 else { return .unsatisfiable(total: fileLength) }
-                guard start < fileLength else { return .unsatisfiable(total: fileLength) }
-                guard let range = try? MediaByteRange(start: start, end: fileLength - 1) else { return .invalid }
-                return .single(range)
-            } else {
-                return .openEnded(start: start)
-            }
+            start = max(0, fileLength - suffix)
+            end = fileLength - 1
         } else {
-            guard let end = parseNonNegativeInt64(endStr) else { return .invalid }
-            guard let range = try? MediaByteRange(start: start, end: end) else { return .invalid }
-            if let fileLength {
-                // 越界检查：起点超出或区间超出总长
-                guard fileLength > 0 else { return .unsatisfiable(total: fileLength) }
+            guard let offset = parseNonNegativeInt64(left) else { return .invalid }
+            start = offset
+            if right.isEmpty {
+                guard let fileLength else { return .openEnded(start: start) }
                 guard start < fileLength else { return .unsatisfiable(total: fileLength) }
-                guard end < fileLength else { return .unsatisfiable(total: fileLength) }
+                end = fileLength - 1
+            } else {
+                guard let last = parseNonNegativeInt64(right) else { return .invalid }
+                end = last
             }
-            return .single(range)
         }
-    }
-
-    /// 在获知 total 后，将 openEnded/suffix 归一化为有界区间。
-    static func normalizeUnbounded(_ parsed: ParsedMediaRange, fileLength: Int64) -> ParsedMediaRange {
-        switch parsed {
-        case let .openEnded(start):
-            return parse(header: "bytes=\(start)-", fileLength: fileLength)
-        case let .suffix(length):
-            return parse(header: "bytes=-\(length)", fileLength: fileLength)
-        default:
-            return parsed
-        }
+        guard let range = try? MediaByteRange(start: start, end: end) else { return .invalid }
+        if let fileLength, end >= fileLength { return .unsatisfiable(total: fileLength) }
+        return .single(range)
     }
 
     /// 解析上游 Content-Range，如 "bytes 0-1023/4096" 或 "bytes 0-1023/*"。
@@ -169,11 +143,11 @@ enum MediaRangeParsing {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.hasPrefix("bytes ") else { return nil }
         let remainder = String(trimmed.dropFirst("bytes ".count)).trimmingCharacters(in: .whitespaces)
-        let slashParts = remainder.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let slashParts = remainder.split(separator: "/", omittingEmptySubsequences: false)
         guard slashParts.count == 2 else { return nil }
         let rangePart = slashParts[0].trimmingCharacters(in: .whitespaces)
         let totalPart = slashParts[1].trimmingCharacters(in: .whitespaces)
-        let dashParts = rangePart.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        let dashParts = rangePart.split(separator: "-", omittingEmptySubsequences: false)
         guard dashParts.count == 2,
               let start = parseNonNegativeInt64(dashParts[0].trimmingCharacters(in: .whitespaces)),
               let end = parseNonNegativeInt64(dashParts[1].trimmingCharacters(in: .whitespaces)),
@@ -211,13 +185,8 @@ enum MediaRangeResponseHeaders {
 
     /// HEAD 响应头（无 body）。
     static func head(totalLength: Int64?) -> [String: String] {
-        var headers = ["Accept-Ranges": "bytes"]
-        if let totalLength {
-            headers["Content-Length"] = "\(totalLength)"
-            headers["Content-Type"] = "video/mp4"
-        } else {
-            headers["Content-Type"] = "video/mp4"
-        }
+        var headers = ["Accept-Ranges": "bytes", "Content-Type": "video/mp4"]
+        headers["Content-Length"] = totalLength.map(String.init)
         return headers
     }
 

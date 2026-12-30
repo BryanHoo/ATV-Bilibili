@@ -217,14 +217,3 @@ extension PersonalViewController: UICollectionViewDelegate {
         }
     }
 }
-
-class EmptyViewController: UIViewController {
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let label = UILabel()
-        label.text = "暂无内容"
-        BLTheme.Typography.apply(BLTheme.Typography.bodyMedium, to: label, color: BLTheme.Color.secondaryText)
-        view.addSubview(label)
-        label.makeConstraintsBindToCenterOfSuperview()
-    }
-}

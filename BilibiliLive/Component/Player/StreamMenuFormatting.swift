@@ -26,8 +26,6 @@ enum StreamDynamicRange: Int, Comparable {
     }
 }
 
-typealias LiveDynamicRange = StreamDynamicRange
-
 struct LiveStreamCandidate: Equatable {
     let formate: String?
     let url: String
@@ -307,9 +305,8 @@ struct LiveStream: Codable {
 
 enum StreamMenuFormatting {
     static func formatFrameRate(_ value: Double) -> String? {
-        guard value.isFinite, value > 0 else { return nil }
-        let rounded = Int(value.rounded())
-        guard rounded > 0 else { return nil }
+        // 服务端帧率也可能是极大的有限数，直接转 Int 会触发运行时异常。
+        guard let rounded = Int(exactly: value.rounded()), rounded > 0 else { return nil }
         return "\(rounded)fps"
     }
 
@@ -318,11 +315,11 @@ enum StreamMenuFormatting {
             return nil
         }
         if trimmed.contains("/") {
-            let parts = trimmed.split(separator: "/", omittingEmptySubsequences: true)
+            let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
             guard parts.count == 2,
                   let numerator = Double(parts[0]),
                   let denominator = Double(parts[1]),
-                  denominator != 0
+                  numerator > 0, denominator > 0
             else {
                 return nil
             }
@@ -408,35 +405,13 @@ enum StreamMenuFormatting {
         }
     }
 
-    static func isPreferredVODStream(
-        lhsId: Int,
-        lhsCodecs: String,
-        lhsBandwidth: Int,
-        rhsId: Int,
-        rhsCodecs: String,
-        rhsBandwidth: Int,
-        preferAvc: Bool = false
-    ) -> Bool {
-        if lhsId != rhsId {
-            return lhsId > rhsId
-        }
-        let lhsCodec = vodCodecRank(lhsCodecs, preferAvc: preferAvc)
-        let rhsCodec = vodCodecRank(rhsCodecs, preferAvc: preferAvc)
-        if lhsCodec != rhsCodec {
-            return lhsCodec > rhsCodec
-        }
-        return lhsBandwidth > rhsBandwidth
+    static func vodPriority(_ id: Int, _ codecs: String, _ bandwidth: Int, _ preferAvc: Bool) -> (Int, Int, Int) {
+        (id, vodCodecRank(codecs, preferAvc: preferAvc), bandwidth)
     }
 
-    static func initialVODStreamIndex(
-        streams: [VODStreamCandidate],
-        qualityLimit: Int,
-        preferAvc: Bool = false
-    ) -> Int? {
-        guard !streams.isEmpty else { return nil }
-        let withinLimit = streams.filter { $0.id <= qualityLimit }
-        let pool = withinLimit.isEmpty ? streams : withinLimit
-        return sortVODStreams(pool, preferAvc: preferAvc).first?.streamIndex
+    // 菜单和默认选中项共用同一次排序。没有可用的限内画质时，仍按原规则选首项。
+    static func initialVODStreamIndex(sortedStreams: [VODStreamCandidate], qualityLimit: Int) -> Int? {
+        (sortedStreams.first { $0.id <= qualityLimit } ?? sortedStreams.first)?.streamIndex
     }
 
     static func parseDashStreamIndex(fromURI uri: String?) -> Int? {
@@ -466,17 +441,9 @@ enum StreamMenuFormatting {
 
     static func sortVODStreams(_ streams: [VODStreamCandidate], preferAvc: Bool = false) -> [VODStreamCandidate] {
         streams.sorted { lhs, rhs in
-            if lhs.id != rhs.id || vodCodecRank(lhs.codecs, preferAvc: preferAvc) != vodCodecRank(rhs.codecs, preferAvc: preferAvc) || lhs.bandwidth != rhs.bandwidth {
-                return isPreferredVODStream(
-                    lhsId: lhs.id,
-                    lhsCodecs: lhs.codecs,
-                    lhsBandwidth: lhs.bandwidth,
-                    rhsId: rhs.id,
-                    rhsCodecs: rhs.codecs,
-                    rhsBandwidth: rhs.bandwidth,
-                    preferAvc: preferAvc
-                )
-            }
+            let left = vodPriority(lhs.id, lhs.codecs, lhs.bandwidth, preferAvc)
+            let right = vodPriority(rhs.id, rhs.codecs, rhs.bandwidth, preferAvc)
+            if left != right { return left > right }
             return lhs.streamIndex < rhs.streamIndex
         }
     }

@@ -55,90 +55,21 @@ final class FeaturedFeedFlowDataSource: FeedFlowDataSource {
     }
 
     private var durationLimit = Settings.featuredDurationLimit
-    private var lastSourceIdx: Int?
-    private var seenItemKeys = Set<String>()
-    private var hasMore = true
+    private var pager = FeedFlowPager(0)
 
     func reset() {
         durationLimit = Settings.featuredDurationLimit
-        lastSourceIdx = nil
-        seenItemKeys = []
-        hasMore = true
-    }
-
-    func refreshFromStart(targetCount: Int, maxSourcePages: Int) async throws -> [FeedFlowItem] {
-        let requestDurationLimit = durationLimit
-        var loadedItems = [FeedFlowItem]()
-        var nextSourceIdx: Int?
-        var pagesScanned = 0
-        var seenKeys = Set<String>()
-        var reachedEnd = false
-
-        while loadedItems.count < targetCount, pagesScanned < maxSourcePages {
-            try Task.checkCancellation()
-            let requestedSourceIdx = nextSourceIdx
-            let sourceItems: [ApiRequest.FeedResp.Items]
-            if let nextSourceIdx {
-                sourceItems = try await ApiRequest.getFeeds(lastIdx: nextSourceIdx)
-            } else {
-                sourceItems = try await ApiRequest.getFeeds()
-            }
-            try Task.checkCancellation()
-            pagesScanned += 1
-            guard let pageLastIdx = sourceItems.last?.idx else {
-                reachedEnd = true
-                break
-            }
-            nextSourceIdx = pageLastIdx
-            loadedItems.append(contentsOf: sourceItems
-                .compactMap { $0.toFeaturedFeedFlowItem(durationLimit: requestDurationLimit) }
-                .filter { seenKeys.insert($0.identityKey).inserted })
-            if nextSourceIdx == requestedSourceIdx {
-                reachedEnd = true
-                break
-            }
-        }
-
-        try Task.checkCancellation()
-        lastSourceIdx = nextSourceIdx
-        seenItemKeys = seenKeys
-        hasMore = !reachedEnd
-        return loadedItems
+        pager = FeedFlowPager(0)
     }
 
     func loadMoreItems(targetCount: Int, maxSourcePages: Int) async throws -> [FeedFlowItem] {
-        guard hasMore else { return [] }
-        let requestDurationLimit = durationLimit
-        var accepted = [FeedFlowItem]()
-        var pagesScanned = 0
-        var nextSourceIdx = lastSourceIdx
-        var seenKeys = seenItemKeys
-        var reachedEnd = false
-
-        while accepted.count < targetCount, pagesScanned < maxSourcePages {
+        let limit = durationLimit
+        return try await pager.load(targetCount: targetCount, maxSourcePages: maxSourcePages) { index in
+            let source = try await ApiRequest.getFeeds(lastIdx: index)
             try Task.checkCancellation()
-            let requestedSourceIdx = nextSourceIdx
-            let sourceItems = try await ApiRequest.getFeeds(lastIdx: nextSourceIdx ?? 0)
-            try Task.checkCancellation()
-            pagesScanned += 1
-            guard let pageLastIdx = sourceItems.last?.idx else {
-                reachedEnd = true
-                break
-            }
-            nextSourceIdx = pageLastIdx
-            accepted.append(contentsOf: sourceItems
-                .compactMap { $0.toFeaturedFeedFlowItem(durationLimit: requestDurationLimit) }
-                .filter { seenKeys.insert($0.identityKey).inserted })
-            if nextSourceIdx == requestedSourceIdx {
-                reachedEnd = true
-                break
-            }
+            // 过滤后为空仍可继续向后找。源为空或游标停滞才表示结束。
+            let next = source.last?.idx
+            return (source.compactMap { $0.toFeaturedFeedFlowItem(durationLimit: limit) }, next == index ? nil : next)
         }
-
-        try Task.checkCancellation()
-        lastSourceIdx = nextSourceIdx
-        seenItemKeys = seenKeys
-        hasMore = !reachedEnd
-        return accepted
     }
 }

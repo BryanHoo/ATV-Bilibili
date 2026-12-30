@@ -153,7 +153,9 @@ class VideoPlayerViewModel {
     }
 
     private func fetchVideoData(for playInfo: PlayInfo) async throws -> PlayerDetailData {
-        assert(playInfo.isCidVaild)
+        guard let cid = playInfo.cid, cid > 0 else {
+            throw ValidationError.argumentInvalid(message: "缺少可播放的分集")
+        }
         let existingVideoDetail = videoDetail?.View.aid == playInfo.aid ? videoDetail : nil
         if !playInfo.isBangumi, let playContextCache {
             let cached = try await playContextCache.context(forResolved: playInfo, mode: playContextMode)
@@ -169,18 +171,11 @@ class VideoPlayerViewModel {
                                           playerInfo: cached.playerInfo,
                                           videoPlayURLInfo: cached.videoPlayURLInfo)
 
-            let lastPlayCid = playInfo.lastPlayCid ?? cached.playerInfo?.last_play_cid ?? 0
-            let playTimeInSecond = playInfo.playTimeInSecond ?? cached.playerInfo?.playTimeInSecond ?? 0
-            detail.playerStartPos = resolvedPlayerStartPos(cid: cached.cid,
-                                                           duration: cached.videoPlayURLInfo.dash.duration,
-                                                           lastPlayCid: lastPlayCid,
-                                                           playTimeInSecond: playTimeInSecond,
-                                                           playInfo: playInfo)
+            detail.playerStartPos = resolvedPlayerStartPos(for: playInfo, detail: detail)
             return detail
         }
 
         let aid = playInfo.aid
-        let cid = playInfo.cid!
         var info = takeInitialPlayerInfo(for: playInfo)
         async let detailReq = fetchVideoDetail(aid: aid, existing: existingVideoDetail)
         let playData: VideoPlayURLInfo
@@ -215,11 +210,7 @@ class VideoPlayerViewModel {
                                       seasonId: playInfo.seasonId, subType: playInfo.subType,
                                       detail: await detailReq, clips: playInfo.isBangumi ? playData.clip_info_list : nil,
                                       playerInfo: info, videoPlayURLInfo: playData)
-        detail.playerStartPos = resolvedPlayerStartPos(cid: cid,
-                                                       duration: playData.dash.duration,
-                                                       lastPlayCid: playInfo.lastPlayCid ?? info?.last_play_cid ?? 0,
-                                                       playTimeInSecond: playInfo.playTimeInSecond ?? info?.playTimeInSecond ?? 0,
-                                                       playInfo: playInfo)
+        detail.playerStartPos = resolvedPlayerStartPos(for: playInfo, detail: detail)
         return detail
     }
 
@@ -229,25 +220,11 @@ class VideoPlayerViewModel {
         startLoad(for: newPlayInfo)
     }
 
-    private func resolvedPlayerStartPos(cid: Int,
-                                        duration: Int,
-                                        lastPlayCid: Int,
-                                        playTimeInSecond: Int,
-                                        playInfo: PlayInfo) -> Int?
-    {
-        if let startTimeOverride,
-           startTimeOverrideContentIdentity == playInfo.contentIdentity,
-           duration - startTimeOverride > 5
-        {
-            return startTimeOverride
-        }
-        if lastPlayCid == cid,
-           duration - playTimeInSecond > 5,
-           Settings.continuePlay
-        {
-            return playTimeInSecond
-        }
-        return nil
+    private func resolvedPlayerStartPos(for item: PlayInfo, detail: PlayerDetailData) -> Int? {
+        let preview = startTimeOverrideContentIdentity == item.contentIdentity ? startTimeOverride : nil
+        return item.startPosition(cid: detail.cid, duration: detail.videoPlayURLInfo.dash.duration,
+                                  preview: preview, continuePlay: Settings.continuePlay,
+                                  historyCid: detail.playerInfo?.last_play_cid, historyTime: detail.playerInfo?.playTimeInSecond)
     }
 
     func retryCurrent() {

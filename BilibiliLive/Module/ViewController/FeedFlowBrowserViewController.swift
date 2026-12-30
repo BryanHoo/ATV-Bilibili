@@ -270,8 +270,8 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     @MainActor
     private func refreshFromStart(generation: Int) async {
         do {
-            let refreshedItems = try await dataSource.refreshFromStart(targetCount: dataSource.initialTargetCount,
-                                                                       maxSourcePages: dataSource.initialMaxSourcePages)
+            let refreshedItems = try await dataSource.loadMoreItems(targetCount: dataSource.initialTargetCount,
+                                                                    maxSourcePages: dataSource.initialMaxSourcePages)
             guard !Task.isCancelled, generation == loadGeneration else { return }
             if refreshedItems.isEmpty {
                 guard items.isEmpty else { return }
@@ -573,7 +573,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     }
 
     private func updateSelectionFromPlayInfo(_ playInfo: PlayInfo) {
-        let identityKey = FeedFlowItem.identityKey(for: playInfo)
+        let identityKey = playInfo.contentIdentity
         lastPlayedItemIdentity = identityKey
         guard let matchedIndex = itemIndices[identityKey] else { return }
         focusedIndex = matchedIndex
@@ -636,7 +636,7 @@ class FeedFlowBrowserViewController: UIViewController, BLTabBarContentVCProtocol
     private func previewStartTimeForFlowEntry(at index: Int) -> Int? {
         guard let previewController,
               items.indices.contains(index),
-              FeedFlowItem.identityKey(for: previewController.currentPlayInfo) == items[index].identityKey
+              previewController.currentPlayInfo.contentIdentity == items[index].identityKey
         else {
             return nil
         }

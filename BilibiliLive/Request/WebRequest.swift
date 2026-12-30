@@ -86,17 +86,13 @@ enum RequestSession {
 
 enum WebRequest {
     enum EndPoint {
-        static let related = "https://api.bilibili.com/x/web-interface/archive/related"
         static let topFeedRecommend = "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd"
         static let logout = "https://passport.bilibili.com/login/exit/v2"
-        static let info = "https://api.bilibili.com/x/web-interface/view"
         static let fav = "https://api.bilibili.com/x/v3/fav/resource/list"
         static let favList = "https://api.bilibili.com/x/v3/fav/folder/created/list-all"
         static let favFolderCollectedList = "https://api.bilibili.com/x/v3/fav/folder/collected/list"
         static let favSeason = "https://api.bilibili.com/x/space/fav/season/list"
-        static let reportHistory = "https://api.bilibili.com/x/v2/history/report"
         static let heartbeat = "https://api.bilibili.com/x/click-interface/web/heartbeat"
-        static let upSpace = "https://api.bilibili.com/x/space/wbi/arc/search"
         static let like = "https://api.bilibili.com/x/web-interface/archive/like"
         static let likeStatus = "https://api.bilibili.com/x/web-interface/archive/has/like"
         static let coin = "https://api.bilibili.com/x/web-interface/coin/add"
@@ -107,7 +103,6 @@ enum WebRequest {
         static let userEpisodeInfo = "https://api.bilibili.com/pgc/season/episode/web/info"
         static let danmuWebView = "https://api.bilibili.com/x/v2/dm/web/view"
         static let danmuList = "https://api.bilibili.com/x/v2/dm/list/seg.so"
-//        static let spi = "https://api.bilibili.com/x/frontend/finger/spi"
     }
 
     private static func requestData(method: HTTPMethod = .get,
@@ -362,15 +357,6 @@ extension WebRequest {
         try await request(url: EndPoint.playerInfo, parameters: ["aid": aid, "cid": cid])
     }
 
-    static func requestRelatedVideo(aid: Int, complete: (([VideoDetail.Info]) -> Void)? = nil) {
-        request(method: .get, url: EndPoint.related, parameters: ["aid": aid]) {
-            (result: Result<[VideoDetail.Info], RequestError>) in
-            if let details = try? result.get() {
-                complete?(details)
-            }
-        }
-    }
-
     static func requestDetailVideo(aid: Int) async throws -> VideoDetail {
         try await request(url: "https://api.bilibili.com/x/web-interface/view/detail", parameters: ["aid": aid])
     }
@@ -445,11 +431,6 @@ extension WebRequest {
                     url: EndPoint.heartbeat,
                     parameters: parameters,
                     complete: nil)
-    }
-
-    static func requestUpSpaceVideo(mid: Int, page: Int, pageSize: Int = 50) async throws -> [UpSpaceReq.List.VListData] {
-        let resp: UpSpaceReq = try await request(url: EndPoint.upSpace, parameters: ["mid": mid, "pn": page, "ps": pageSize, "platform": "web", "web_location": "1550101"])
-        return resp.list.vlist
     }
 
     static func requestLike(aid: Int, like: Bool) async -> Bool {
@@ -579,12 +560,6 @@ extension WebRequest {
         parameters["appkey"] = ApiRequest.appkey
         parameters["local_id"] = 0
         parameters["mobi_app"] = "android"
-
-        // 同步b站cookie给代理域
-//        var headers: [String: String] = [:]
-//        if let cookies = Session.default.sessionConfiguration.httpCookieStorage?.cookies(for: URL(string: "https://api.bilibili.com")!) {
-//            headers = HTTPCookie.requestHeaderFields(with: cookies)
-//        }
 
         return try await request(url: url,
                                  parameters: parameters,
@@ -1016,70 +991,6 @@ struct Replys: Codable, Hashable {
     let replies: [Reply]?
 }
 
-struct BangumiSeasonInfo: Codable {
-    let main_section: BangumiInfo
-    let section: [BangumiInfo]
-}
-
-struct BangumiInfo: Codable, Hashable {
-    struct Episode: Codable, Hashable {
-        let id: Int
-        let aid: Int
-        let cid: Int
-        let cover: URL
-        let long_title: String
-        let title: String
-
-        enum CodingKeys: String, CodingKey {
-            case id, aid, cid, cover, long_title, title
-        }
-
-        init(from decoder: Swift.Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            id = try container.decode(Int.self, forKey: .id)
-            aid = try container.decode(Int.self, forKey: .aid)
-            cid = try container.decode(Int.self, forKey: .cid)
-            cover = try container.decode(URL.self, forKey: .cover)
-            long_title = try container.decodeIfPresent(String.self, forKey: .long_title) ?? ""
-            title = try container.decode(String.self, forKey: .title)
-        }
-    }
-
-    struct UserStatus: Codable, Hashable {
-        struct Progress: Codable, Hashable {
-            let last_time: Int // 最后观看的时间进度 | 单位为秒
-            let last_ep_id: Int
-            let last_ep_index: String // 最后观看的标题
-        }
-
-        let progress: Progress?
-    }
-
-    struct Section: Codable, Hashable {
-        let episodes: [Episode]
-    }
-
-    let type: Int
-    let season_id: Int
-    let episodes: [Episode] // 正片剧集列表
-    let user_status: UserStatus?
-    let section: [Section]?
-
-    func findEpisodeById(_ epid: Int) -> Episode? {
-        if let epi = episodes.first(where: { $0.id == epid }) {
-            return epi
-        }
-
-        for sec in section ?? [] {
-            if let epi = sec.episodes.first(where: { $0.id == epid }) {
-                return epi
-            }
-        }
-
-        return nil
-    }
-}
-
 struct BangumiSeasonView: Codable, Hashable {
     struct Episode: Codable, Hashable {
         let ep_id: Int
@@ -1161,24 +1072,6 @@ struct VideoPage: Codable, Hashable {
     let epid: Int?
     let from: String
     let part: String
-}
-
-struct UpSpaceReq: Codable, Hashable {
-    let list: List
-    struct List: Codable, Hashable {
-        let vlist: [VListData]
-        struct VListData: Codable, Hashable, DisplayData, PlayableData {
-            let title: String
-            let author: String
-            let aid: Int
-            let pic: URL?
-            var ownerName: String {
-                return author
-            }
-
-            var cid: Int { return 0 }
-        }
-    }
 }
 
 struct PlayerInfo: Codable {
@@ -1293,13 +1186,6 @@ struct VideoPlayURLInfo: Codable {
             let audio: DashMediaInfo?
         }
     }
-}
-
-struct SubtitleContent: Codable, Hashable {
-    let from: CGFloat
-    let to: CGFloat
-    let location: Int
-    let content: String
 }
 
 extension URL {

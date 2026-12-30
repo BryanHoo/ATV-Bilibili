@@ -38,6 +38,18 @@ struct PlayInfo: Hashable {
         return "aid-\(aid)"
     }
 
+    // 预览进度优先，历史进度仅属于同一分集。先检查时长再做减法，拒绝负位置和片尾最后五秒。
+    func startPosition(cid: Int, duration: Int, preview: Int?, continuePlay: Bool,
+                       historyCid: Int?, historyTime: Int?) -> Int?
+    {
+        guard duration > 5 else { return nil }
+        let valid = 0..<(duration - 5)
+        if let preview, valid.contains(preview) { return preview }
+        guard continuePlay, cid > 0, (lastPlayCid ?? historyCid) == cid,
+              let time = playTimeInSecond ?? historyTime, valid.contains(time) else { return nil }
+        return time
+    }
+
     var contextKey: PlayContextKey {
         PlayContextKey(aid: aid,
                        cid: cid ?? 0,
@@ -48,17 +60,24 @@ struct PlayInfo: Hashable {
 
 @MainActor
 final class VideoSequenceProvider {
-    private(set) var playSeq: [PlayInfo]
-    private(set) var currentIndex: Int
-    private(set) var temporaryOverrides = [PlayInfo]()
+    private(set) var playSeq = [PlayInfo]()
+    private(set) var currentIndex = 0
+    private var selectionVersion = 0
+    private var temporaryOverrides = [PlayInfo]()
     private let preloadThreshold: Int
     private var sequenceKeys = Set<PlayContextKey>()
     var onNeedMore: (@MainActor () async -> Void)?
 
     init(seq: [PlayInfo], currentIndex: Int = 0, preloadThreshold: Int = 8) {
-        playSeq = seq.uniqued()
-        self.currentIndex = max(0, min(currentIndex, max(playSeq.count - 1, 0)))
         self.preloadThreshold = preloadThreshold
+        append(seq)
+        // 详情页传入的是去重前的下标。重复项可能在所选分集之前，也可能就是所选分集。
+        if playSeq.count != seq.count, seq.indices.contains(currentIndex) {
+            let selected = seq[currentIndex].contextKey
+            self.currentIndex = playSeq.firstIndex { $0.contextKey == selected } ?? 0
+        } else {
+            self.currentIndex = max(0, min(currentIndex, playSeq.count - 1))
+        }
     }
 
     var count: Int {
@@ -83,7 +102,8 @@ final class VideoSequenceProvider {
 
     func setCurrentIndex(_ index: Int) {
         guard playSeq.indices.contains(index) else { return }
-        clearTemporaryOverrides()
+        selectionVersion += 1
+        temporaryOverrides.removeAll()
         currentIndex = index
     }
 
@@ -94,12 +114,10 @@ final class VideoSequenceProvider {
     }
 
     func append(_ seq: [PlayInfo]) {
-        // 首次分页才索引已有条目。contextKey 与 sequenceKey 字段相同，后续只需插入新页的键。
-        if sequenceKeys.isEmpty {
-            sequenceKeys = Set(playSeq.map(\.contextKey))
+        // 首屏和分页共用播放身份，标题、封面更新不应导致同一分集重复播放。
+        for item in seq where sequenceKeys.insert(item.contextKey).inserted {
+            playSeq.append(item)
         }
-        let newItems = seq.filter { sequenceKeys.insert($0.contextKey).inserted }
-        playSeq.append(contentsOf: newItems)
     }
 
     func peekPrevious() -> PlayInfo? {
@@ -114,34 +132,33 @@ final class VideoSequenceProvider {
 
     func neighborItems(radius: Int) -> [PlayInfo] {
         guard !playSeq.isEmpty else { return temporaryOverrides.uniqued() }
+        let radius = max(0, min(radius, playSeq.count))
         let lower = max(0, currentIndex - radius)
         let upper = min(playSeq.count - 1, currentIndex + radius)
         return ([current()].compactMap { $0 } + Array(playSeq[lower...upper])).uniqued()
     }
 
     func pushTemporary(_ playInfo: PlayInfo) {
+        selectionVersion += 1
         temporaryOverrides.append(playInfo)
-    }
-
-    func clearTemporaryOverrides() {
-        temporaryOverrides.removeAll()
     }
 
     func movePrevious() -> PlayInfo? {
         guard hasPrevious else { return nil }
-        clearTemporaryOverrides()
-        currentIndex -= 1
+        setCurrentIndex(currentIndex - 1)
         return playSeq[currentIndex]
     }
 
     func moveNext() async -> PlayInfo? {
         // 只有真正到达列表末尾才等待网络。等待期间用户可能已切换到别的分集。
-        let index = currentIndex
         if !hasNext {
+            // 临时选集或切走后又切回来都可能让下标不变。
+            let version = selectionVersion
             await onNeedMore?()
+            guard selectionVersion == version else { return nil }
         }
-        guard !Task.isCancelled, currentIndex == index, hasNext else { return nil }
-        setCurrentIndex(index + 1)
+        guard !Task.isCancelled, hasNext else { return nil }
+        setCurrentIndex(currentIndex + 1)
         if count - currentIndex - 1 < preloadThreshold, let onNeedMore {
             Task { await onNeedMore() }
         }

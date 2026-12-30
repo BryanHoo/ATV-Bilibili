@@ -57,8 +57,4 @@ class Logger {
     static func latestLogPath() -> String? {
         fileLogger.logFileManager.sortedLogFilePaths.first
     }
-
-    static func oldestLogPath() -> String? {
-        fileLogger.logFileManager.sortedLogFilePaths.last
-    }
 }

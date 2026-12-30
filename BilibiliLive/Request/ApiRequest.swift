@@ -18,7 +18,6 @@ enum ApiRequest {
         static let loginQR = "https://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code"
         static let verifyQR = "https://passport.bilibili.com/x/passport-tv-login/qrcode/poll"
         static let refresh = "https://passport.bilibili.com/api/v2/oauth2/refresh_token"
-        static let ssoCookie = "https://passport.bilibili.com/api/login/sso"
         static let feed = "https://app.bilibili.com/x/v2/feed/index"
         static let season = "https://api.bilibili.com/pgc/view/v2/app/season"
     }
@@ -308,30 +307,9 @@ enum ApiRequest {
 
             init(from decoder: Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
-                if let intVal = try? container.decodeIfPresent(Int.self, forKey: .aid) {
-                    aid = intVal
-                } else if let stringVal = try? container.decodeIfPresent(String.self, forKey: .aid) {
-                    aid = Int(stringVal)
-                } else {
-                    aid = nil
-                }
-
-                if let intVal = try? container.decodeIfPresent(Int.self, forKey: .cid) {
-                    cid = intVal
-                } else if let stringVal = try? container.decodeIfPresent(String.self, forKey: .cid) {
-                    cid = Int(stringVal)
-                } else {
-                    cid = nil
-                }
-
-                if let intVal = try? container.decodeIfPresent(Int.self, forKey: .duration) {
-                    duration = intVal
-                } else if let stringVal = try? container.decodeIfPresent(String.self, forKey: .duration) {
-                    duration = Int(stringVal)
-                } else {
-                    duration = nil
-                }
-
+                aid = container.optionalInt(forKey: .aid)
+                cid = container.optionalInt(forKey: .cid)
+                duration = container.optionalInt(forKey: .duration)
                 type = try? container.decodeIfPresent(String.self, forKey: .type)
             }
         }

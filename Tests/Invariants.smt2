@@ -1,0 +1,136 @@
+; 对整数模型寻找反例。每段中的最后一个断言否定目标性质，预期全为 unsat。
+(set-logic QF_LIA)
+(define-fun M () Int 9223372036854775807)
+(declare-const start Int)
+(declare-const end Int)
+(declare-const cursor Int)
+(declare-const chunk Int)
+(define-fun valid () Bool (and (<= 0 start end M) (< (- end start) M)))
+(define-fun length () Int (+ 1 (- end start)))
+(define-fun tail () Int (+ 1 (- end cursor)))
+(define-fun more () Bool (>= (- end cursor) (- (+ chunk 262144) 1)))
+
+; MediaByteRange.init 的三条守卫依次成立时，减法与加一均可表示。
+(push)
+(assert valid)
+(assert (not (and (<= 0 (- end start) M) (<= 1 length M))))
+(check-sat)
+(pop)
+
+; 分块循环不变量。已交付 [start,cursor)，剩余 [cursor,end]。
+; 每步都保留至少 256 KiB，且后继游标严格前进，无空洞、重叠或溢出。
+(push)
+(assert (and valid (<= start cursor end) (<= 524288 chunk 1048576) more))
+(define-fun next () Int (+ cursor chunk))
+(assert (not (and (< cursor next) (<= next end M)
+                  (= (+ (- cursor start) chunk (- end next) 1) length)
+                  (<= 262144 (+ 1 (- end next))) (< (+ 1 (- end next)) tail))))
+(check-sat)
+(pop)
+
+; 首次即退出允许短请求。经过至少一次迭代时，沿用上一步的剩余长度下界。
+(push)
+(assert (and valid (<= start cursor end) (<= 524288 chunk 1048576) (not more)))
+(assert (or (= start cursor) (>= tail 262144)))
+(assert (not (and (<= 1 tail) (< tail (+ chunk 262144))
+                  (= (+ (- cursor start) tail) length)
+                  (or (= tail length) (>= tail 262144)))))
+(check-sat)
+(pop)
+
+; Array.partitioningIndex 的谓词等价于 i >= k，允许 k == count。
+; 初始区间 [0,count]，每步不越界、保留边界且严格缩短，终止时 lo == hi == k。
+(declare-const lo Int)
+(declare-const hi Int)
+(declare-const k Int)
+(push)
+(assert (and (<= 0 lo k hi M) (< lo hi)))
+(define-fun mid () Int (+ lo (div (- hi lo) 2)))
+(define-fun left () Int (ite (>= mid k) lo (+ mid 1)))
+(define-fun right () Int (ite (>= mid k) mid hi))
+(assert (not (and (<= lo mid) (< mid hi) (<= lo left k right hi) (< (- right left) (- hi lo)))))
+(check-sat)
+(pop)
+
+; SIDX 盒尾偏移、首段与后继段的加法只在相应差值守卫通过后执行。
+(declare-const box Int)
+(declare-const delta Int)
+(declare-const size Int)
+(push)
+(assert (and (<= 0 start M) (<= 0 box (- M start)) (<= 0 delta (- M start box))))
+(define-fun offset () Int (+ start box delta))
+(assert (<= 1 size (- M offset)))
+(assert (not (and (<= 0 (+ start box) offset M) (< offset (+ offset size)) (<= (+ offset size) M))))
+(check-sat)
+(pop)
+
+; 可用容量足够才入队，出队量不会超过首块长度。每步保留有界性与字节守恒。
+(declare-const capacity Int)
+(declare-const buffered Int)
+(declare-const n Int)
+(push)
+(assert (and (<= 0 buffered capacity M) (<= 1 n M)))
+(assert (or (and (<= n (- capacity buffered)) (not (<= 0 (+ buffered n) capacity)))
+            (and (<= n buffered) (not (<= 0 (- buffered n) capacity)))))
+(check-sat)
+(pop)
+
+; 下载预算的一次成功发放或一次有效归还。假设许可唯一，归还的许可属于该站点。
+(declare-const active Int)
+(declare-const host Int)
+(push)
+(assert (and (<= 0 host active 12) (<= host 4)))
+(assert (or (and (< active 12) (< host 4)
+                 (not (and (<= 0 (+ host 1) (+ active 1) 12) (<= (+ host 1) 4))))
+            (and (> host 0) (not (and (<= 0 (- host 1) (- active 1) 12) (<= (- host 1) 4))))))
+(check-sat)
+(pop)
+
+; WatchProgress 只接受已完播或正位置，归一化后的秒数在 (0,duration]。
+(declare-const duration Int)
+(declare-const position Int)
+(push)
+(assert (and (<= 1 duration M) (or (= position (- 1)) (<= 1 position M))))
+(define-fun normalized () Int (ite (or (= position (- 1)) (> position duration)) duration position))
+(assert (not (and (<= 1 normalized duration) (=> (= position (- 1)) (= normalized duration)))))
+(check-sat)
+(pop)
+
+; 续播仅在 duration > 5 时计算阈值。对于所有有符号秒数，等价于位置非负且剩余超过五秒。
+(push)
+(assert (and (<= (- (- M) 1) duration M) (<= (- (- M) 1) position M)))
+(define-fun resume () Bool (and (> duration 5) (<= 0 position) (< position (- duration 5))))
+(assert (not (and (=> (> duration 5) (<= 1 (- duration 5) M))
+                  (= resume (and (>= position 0) (> (- duration position) 5))))))
+(check-sat)
+(pop)
+
+; WebVTT 对已经舍入并成功转为 Int 的非负毫秒值进行分解。重新组合后应恢复原时刻。
+(declare-const ms Int)
+(declare-const seconds Int)
+(declare-const minutes Int)
+(declare-const hours Int)
+(push)
+(assert (<= 0 ms M))
+; 非负整数除法的商 q 由 q*d <= ms < (q+1)*d 唯一确定，余数由被除数减去 q*d 得到。
+(assert (and (<= (* 1000 seconds) ms) (< ms (* 1000 (+ seconds 1)))))
+(assert (and (<= (* 60000 minutes) ms) (< ms (* 60000 (+ minutes 1)))))
+(assert (and (<= (* 3600000 hours) ms) (< ms (* 3600000 (+ hours 1)))))
+(define-fun m () Int (- minutes (* hours 60)))
+(define-fun s () Int (- seconds (* minutes 60)))
+(define-fun f () Int (- ms (* seconds 1000)))
+(assert (not (and (>= hours 0) (<= 0 m 59) (<= 0 s 59) (<= 0 f 999)
+                  (= ms (+ (* hours 3600000) (* m 60000) (* s 1000) f)))))
+(check-sat)
+(pop)
+
+; 万位计数的整数部分和一位小数重新表示为千时，原值与该下界相差不到一千。
+(push)
+(declare-const count Int)
+(assert (<= 10001 count M))
+(define-fun whole () Int (div count 10000))
+(define-fun digit () Int (mod (div count 1000) 10))
+(define-fun lower () Int (+ (* whole 10000) (* digit 1000)))
+(assert (not (and (<= 0 digit 9) (<= 0 lower count) (< (- count lower) 1000))))
+(check-sat)
+(pop)

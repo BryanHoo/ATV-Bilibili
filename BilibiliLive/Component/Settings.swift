@@ -195,11 +195,6 @@ extension Settings {
     }
 }
 
-struct MediaQuality {
-    var qn: Int
-    var fnval: Int
-}
-
 enum SponsorBlockType: String, Codable, CaseIterable {
     case none
     case jump

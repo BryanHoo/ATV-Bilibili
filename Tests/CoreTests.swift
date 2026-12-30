@@ -23,6 +23,7 @@ enum CoreTests {
     static func main() async throws {
         try await testMediaBytePipe()
         try await testDownloadBudget()
+        await checkBudget()
         await testVideoSequence()
         testWatchProgress()
         testFeaturedContentFilter()
@@ -41,15 +42,15 @@ enum CoreTests {
         testSIDX()
         testLivePackets()
         testMaskData()
-        // 点播跳转取严格大于，蒙版段边界取大于等于，重复时间戳不可混用。
-        for times in [[], [2], [1, 2, 2, 2, 4]] {
-            for target in 0...5 {
-                let after = times.partitioningIndex { $0 > target }
-                let from = times.partitioningIndex { $0 >= target }
-                precondition(after == (times.firstIndex { $0 > target } ?? times.count))
-                precondition(from == (times.firstIndex { $0 >= target } ?? times.count))
-            }
-        }
+        await checkSequences()
+        try await checkPagination()
+        checkCounts()
+        try checkEpisodes()
+        checkStreams()
+        try await checkRanges()
+        try await checkDownloads(port: CommandLine.arguments[1])
+        checkBinaryData()
+        checkTiming()
         print("媒体传输、账号迁移、登出恢复、列表去重、推荐筛选、播放序列、观看进度、选流、直播切线、请求错误、SIDX、直播消息和蒙版解析测试通过")
     }
 
@@ -229,6 +230,24 @@ enum CoreTests {
         let restored = try store.load()
         precondition(restored == accounts)
 
+        // 6c596c5。枚举账号子集与持久化故障，重启后已登出的账号不能复活，其他账号和顺序不变。
+        for removed in [[1], [2], [1, 2], [2, 1, 2]] {
+            let survivors = accounts.filter { !removed.contains($0.profile.mid) }
+            for failure in [false, true] {
+                try store.save(accounts)
+                vault.writeFails = failure
+                do {
+                    try store.remove(removed, keeping: survivors)
+                    precondition(!failure)
+                } catch CocoaError.fileWriteNoPermission where failure {}
+                for _ in 0..<2 {
+                    let reloaded = try AccountStore(defaults: defaults, vault: vault).load()
+                    precondition(reloaded == survivors)
+                    vault.writeFails = false
+                }
+            }
+        }
+
         // 写入成功后、旧数据清理前中断，重启必须以钥匙串为准。
         try store.save([accounts[1]])
         defaults.set(legacy, forKey: key)
@@ -268,8 +287,8 @@ enum CoreTests {
                 VODStreamCandidate(id: 80, width: nil, height: nil, frameRate: nil, codecs: codec,
                                    bandwidth: 1000, fallbackDescription: nil, streamIndex: index)
             }
-            return StreamMenuFormatting.initialVODStreamIndex(streams: streams, qualityLimit: 116,
-                                                              preferAvc: preferAvc).map { codecs[$0] }
+            let sorted = StreamMenuFormatting.sortVODStreams(streams, preferAvc: preferAvc)
+            return StreamMenuFormatting.initialVODStreamIndex(sortedStreams: sorted, qualityLimit: 116).map { codecs[$0] }
         }
         precondition(selected(["av01", "hev1"], preferAvc: true) == "hev1", "缺少 AVC 时应优先 HEVC")
         precondition(selected(["av01", "hev1", "avc1"], preferAvc: true) == "avc1")

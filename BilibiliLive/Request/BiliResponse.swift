@@ -50,3 +50,11 @@ struct BiliResponse<Value: Decodable>: DecodableWithConfiguration {
         }
     }
 }
+
+extension KeyedDecodingContainer {
+    // 动态和推荐接口会混用整数和字符串。只用于允许缺失的字段，响应状态码仍走严格校验。
+    func optionalInt(forKey key: Key) -> Int? {
+        if let value = try? decode(Int.self, forKey: key) { return value }
+        return (try? decode(String.self, forKey: key)).flatMap(Int.init)
+    }
+}

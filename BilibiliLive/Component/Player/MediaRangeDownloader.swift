@@ -11,22 +11,7 @@ import Foundation
 
 // MARK: - CDN 健康模型（当前媒体流内有效）
 
-enum CDNErrorCategory: Sendable {
-    case timeout
-    case serverError(status: Int)
-    case forbidden
-    case notFound
-    case rangeNotSatisfiable
-    case tooManyRequests
-    case truncated
-    case mismatch
-    case network(Error)
-    case cancelled
-}
-
-struct CDNHostStats: Sendable {
-    var successCount = 0
-    var failureCount = 0
+private struct CDNHostStats: Sendable {
     var consecutiveFailures = 0
     var totalBytes: Int64 = 0
     var totalTransferTime: TimeInterval = 0
@@ -80,12 +65,13 @@ actor MediaRangeDownloader {
     private let maxBufferedBytes: Int64 = 4 * 1024 * 1024
     private let maxRetriesPerSubrange = 2
     private let hedgingDelayNanoseconds: UInt64 = 1_000_000_000 // 1s
-    private let singleRequestMemoryCap: Int64 = 16 * 1024 * 1024
+    static let singleRequestMemoryCap: Int64 = 16 * 1024 * 1024
     /// 跨 CDN 等价性采样长度：候选 host 首次参与拼接前，与参照源比对该字节数。
     /// 有界（每 host 每媒体一次），新鲜度由调用方轮转保证。
     private let equivalenceSampleBytes: Int64 = 32 * 1024
 
-    private let candidates: [String]
+    private let hosts: [String]
+    private let urlsByHost: [String: URL]
     private let referer: String
     private let userAgent: String
     private let mode: MediaTransportMode
@@ -104,8 +90,7 @@ actor MediaRangeDownloader {
     /// AIMD 自适应并发上限：成功且无竞速/失败时 +1，失败时减半；
     /// 范围 [1, maxConcurrentPerMedia]，初始 2。仅调节并发数，不共享 CDN 排名。
     private var adaptiveConcurrency = 2
-    /// 已通过跨 CDN 等价性采样的 host（本媒体流内有效）。未采样 host 的字节
-    /// 不得参与拼接，防止不同版本内容混入同一 Range 解码。
+    /// 本媒体流内通过采样的站点。样本相同只能排除采样区间内的差异，不能证明完整文件相同。
     private var equivalenceVerifiedHosts = Set<String>()
     /// 同一 host 的并发验证任务合并：后来者直接并入等待，不重复采样。
     private var verifyTasks = [String: Task<Void, Error>]()
@@ -118,7 +103,18 @@ actor MediaRangeDownloader {
     private var session: URLSession?
 
     init(candidates: [String], referer: String, userAgent: String = Keys.userAgent, mode: MediaTransportMode = .accelerated) {
-        self.candidates = candidates
+        // 同一媒体的候选地址固定。只在初始化时解析，保留各站点的首条签名 URL 和 API 顺序。
+        // 主机名大小写不应拆分同一站点的并发预算，路径和查询参数则必须原样保留。
+        var hosts = [String]()
+        var urls = [String: URL]()
+        for candidate in candidates {
+            guard let url = URL(string: candidate), let host = url.host?.lowercased(),
+                  !host.isEmpty, urls[host] == nil else { continue }
+            hosts.append(host)
+            urls[host] = url
+        }
+        self.hosts = hosts
+        urlsByHost = urls
         self.referer = referer
         self.userAgent = userAgent
         self.mode = mode
@@ -135,61 +131,27 @@ actor MediaRangeDownloader {
     func stream(range: MediaByteRange, to pipe: MediaBytePipe) async {
         do {
             try Task.checkCancellation()
-            guard !candidates.isEmpty else {
+            guard !hosts.isEmpty else {
                 pipe.fail(MediaRangeError.unsatisfiable(total: nil))
                 return
             }
-            guard range.length <= singleRequestMemoryCap else {
+            guard range.length <= Self.singleRequestMemoryCap else {
                 // 超出安全容量：不做无界缓存，由调用方降级直连
                 downgradedToDirect = true
                 pipe.fail(MediaRangeError.unsatisfiable(total: knownTotalLength))
                 return
             }
-            let subranges = split(range: range)
+            let subranges = try split(range: range)
             if mode == .proxy || subranges.count == 1 {
                 await streamSingle(range: range, to: pipe)
                 return
             }
-            await streamConcurrent(parentRange: range, subranges: subranges, to: pipe)
+            await streamConcurrent(subranges: subranges, to: pipe)
         } catch is CancellationError {
             pipe.fail(MediaRangeError.cancelled)
         } catch {
             pipe.fail(error)
         }
-    }
-
-    /// 一次性获取（供测试与小请求复用）。内部复用流式链路收集，避免两套校验。
-    func fetch(range: MediaByteRange) async throws -> Data {
-        let pipe = MediaBytePipe(capacityBytes: Int(min(maxBufferedBytes, max(range.length * 2, 256 * 1024))))
-        let streamTask = Task {
-            await stream(range: range, to: pipe)
-        }
-        var result = Data()
-        result.reserveCapacity(Int(min(range.length, singleRequestMemoryCap)))
-        do {
-            while true {
-                try Task.checkCancellation()
-                let chunk: Data?
-                do {
-                    chunk = try await Task.detached(priority: .utility) {
-                        try pipe.readSync(maxLength: 256 * 1024, timeout: 30)
-                    }.value
-                } catch {
-                    streamTask.cancel()
-                    throw error
-                }
-                guard let chunk else { break }
-                result.append(chunk)
-            }
-        } catch {
-            streamTask.cancel()
-            throw error
-        }
-        await streamTask.value
-        guard Int64(result.count) == range.length else {
-            throw MediaRangeError.truncated
-        }
-        return result
     }
 
     func diagnostics() -> MediaRangeDiagnostics {
@@ -211,10 +173,6 @@ actor MediaRangeDownloader {
         )
     }
 
-    func markDowngraded() {
-        downgradedToDirect = true
-    }
-
     func knownTotal() -> Int64? {
         knownTotalLength
     }
@@ -227,42 +185,20 @@ actor MediaRangeDownloader {
         }
     }
 
-    func updateKnownTotal(_ total: Int64?) {
-        if let total, total > 0 {
-            if let known = knownTotalLength, known != total {
-                // 总长不一致：不覆盖，由调用方按 mismatch 处理
-                return
-            }
-            knownTotalLength = total
-        }
-    }
-
     // MARK: 切分
 
-    func split(range: MediaByteRange) -> [MediaByteRange] {
-        if range.length <= subrangeMinBytes {
-            return [range]
-        }
+    func split(range: MediaByteRange) throws -> [MediaByteRange] {
+        let chunk = min(max(subrangeTargetBytes, range.length / Int64(maxConcurrentPerMedia)), subrangeMaxBytes)
         var result = [MediaByteRange]()
         var cursor = range.start
-        // 目标 512KiB，大请求分块，小请求不强拆
-        let chunk: Int64 = min(max(subrangeTargetBytes, range.length / Int64(maxConcurrentPerMedia)), subrangeMaxBytes)
-        while cursor <= range.end {
-            let end = min(cursor + chunk - 1, range.end)
-            // 避免产生过小的尾块：剩余不足 min 则并入当前块
-            let remaining = range.end - end
-            if remaining > 0, remaining < subrangeMinBytes {
-                if let merged = try? MediaByteRange(start: cursor, end: range.end) {
-                    result.append(merged)
-                }
-                break
-            }
-            if let piece = try? MediaByteRange(start: cursor, end: end) {
-                result.append(piece)
-            }
-            cursor = end + 1
+        // 闭区间可能止于 Int64.max。先以差值判断尾块是否需要合并，最后一块不再计算 end + 1。
+        while range.end - cursor >= chunk + subrangeMinBytes - 1 {
+            let next = cursor + chunk
+            try result.append(MediaByteRange(start: cursor, end: next - 1))
+            cursor = next
         }
-        return result.isEmpty ? [range] : result
+        try result.append(MediaByteRange(start: cursor, end: range.end))
+        return result
     }
 
     // MARK: 单路（proxy 测试模式）
@@ -288,7 +224,7 @@ actor MediaRangeDownloader {
     //  落选者在 cancelAll 后因工作内联、可取消而迅速退出——不存在只取消
     //  Task.value 等待者、底层下载继续跑的情况。
 
-    private func streamConcurrent(parentRange: MediaByteRange, subranges: [MediaByteRange], to pipe: MediaBytePipe) async {
+    private func streamConcurrent(subranges: [MediaByteRange], to pipe: MediaBytePipe) async {
         // 有序交付状态（仅本请求内有效）
         var pending = [Int: Data]()
         var pendingBytes: Int64 = 0
@@ -405,39 +341,19 @@ actor MediaRangeDownloader {
 
     // MARK: 子区间获取（含竞速与重试）
 
-    //
-    //  单一 TaskGroup 协调器：主路与备路的下载工作以内联子任务运行，
-    //  group.next() 即真正的 first-completion 通知。胜者选出后 cancelAll
-    //  直接取消落选者的下载工作（fetch 内各处检查取消并使用可取消的
-    //  URLSession 异步接口），不存在只取消 Task.value 等待者的情况。
-
-    private enum HedgeLane: Sendable {
-        case primary
-        case secondary
-    }
-
     private enum HedgeOutcome: Sendable {
-        case data(lane: HedgeLane, data: Data, host: String)
-        case failed(lane: HedgeLane)
-        case hedgeTimer
-        case compareTimer
+        case data(Data, host: String)
+        case failed(Error, primary: Bool)
+        case timer
     }
 
-    /// 跨 Task 传递子任务的原始错误（TaskGroup 元素须 Sendable，Error 不是）。
-    /// 每个 hedging 操作独占一个 box，不存在并发操作间的串扰。
-    private final class HedgeErrorBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var errors = [HedgeLane: Error]()
-        func set(_ error: Error, for lane: HedgeLane) {
-            lock.lock()
-            errors[lane] = error
-            lock.unlock()
-        }
-
-        func error(for lane: HedgeLane) -> Error? {
-            lock.lock()
-            defer { lock.unlock() }
-            return errors[lane]
+    private func attempt(_ range: MediaByteRange, hosts: [String], primary: Bool) async throws -> HedgeOutcome {
+        do {
+            let result = try await fetchSubrangeWithRetry(range, hosts: hosts)
+            return .data(result.data, host: result.host)
+        } catch {
+            try Task.checkCancellation()
+            return .failed(error, primary: primary)
         }
     }
 
@@ -447,168 +363,72 @@ actor MediaRangeDownloader {
         candidateHosts: [String]? = nil
     ) async throws -> Data {
         try Task.checkCancellation()
-        // candidateHosts 由调用方按轮转/统计排好序，原样采用，不再二次排序，
-        // 保证初始分配即分散；nil 时回退到当前统计排序。
         let hosts = candidateHosts ?? orderedHosts()
-        guard !hosts.isEmpty else { throw MediaRangeError.unsatisfiable(total: knownTotalLength) }
-        if !allowHedging || hosts.count == 1 || subrange.length < subrangeMinBytes {
-            // 单路：无竞速，交付前仍需过等价性门控（单 host/代理模式内直接通过）。
-            let (data, host) = try await fetchSubrangeWithRetry(subrange, hosts: hosts)
-            try await ensureHostVerified(host, hosts: hosts)
-            return data
+        let result: (data: Data, host: String)
+        if allowHedging, hosts.count > 1, subrange.length >= subrangeMinBytes {
+            result = try await race(subrange, hosts: hosts)
+        } else {
+            result = try await fetchSubrangeWithRetry(subrange, hosts: hosts)
         }
-        // Slow-Request Hedging：主请求慢时在另一 CDN 启动竞争。
-        // 触发考虑 TTFB、已接收字节/吞吐、剩余字节与播放紧迫度（此处用固定 1s 延迟
-        // + 剩余长度门限近似；首字节与吞吐在 fetchAttempt 内实测并记入统计）。
-        let alternate = alternateHosts(excludingFirstOf: hosts)
-        let errorBox = HedgeErrorBox()
-        return try await withThrowingTaskGroup(of: HedgeOutcome.self) { group in
+        try Task.checkCancellation()
+        try await ensureHostVerified(result.host, hosts: hosts)
+        return result.data
+    }
+
+    /// 每条线路最多返回一次。先与延迟计时器竞速，只有计时器先到才启动备路。
+    private func race(_ range: MediaByteRange, hosts: [String]) async throws -> (Data, String) {
+        try await withThrowingTaskGroup(of: HedgeOutcome.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await self.attempt(range, hosts: hosts, primary: true) }
             group.addTask {
-                do {
-                    let (data, host) = try await self.fetchSubrangeWithRetry(subrange, hosts: hosts)
-                    return .data(lane: .primary, data: data, host: host)
-                } catch is CancellationError {
-                    // 外部取消或组取消：向上传播，保证及时退出；
-                    // 计时哨兵不走此路径（sleep 封装在独立子任务内）。
-                    if Task.isCancelled { throw CancellationError() }
-                    errorBox.set(CancellationError(), for: .primary)
-                    return .failed(lane: .primary)
-                } catch {
-                    errorBox.set(error, for: .primary)
-                    return .failed(lane: .primary)
+                try await Task.sleep(nanoseconds: self.hedgingDelayNanoseconds)
+                return .timer
+            }
+            switch try await group.next() {
+            case let .data(data, host): return (data, host)
+            case let .failed(error, _): throw error
+            case .timer: break
+            case nil: throw MediaRangeError.truncated
+            }
+
+            retryCount += 1
+            hedgedCount += 1
+            // 两路都失败时仍报告主路错误，不能取决于返回顺序。
+            let alternate = Array(hosts.dropFirst()) + [hosts[0]]
+            group.addTask { try await self.attempt(range, hosts: alternate, primary: false) }
+            guard let first = try await group.next() else { throw MediaRangeError.truncated }
+            switch first {
+            case let .failed(error, primary):
+                switch try await group.next() {
+                case let .data(data, host): return (data, host)
+                case let .failed(other, _): throw primary ? error : other
+                default: throw MediaRangeError.truncated
                 }
-            }
-            group.addTask {
-                do {
-                    try await Task.sleep(nanoseconds: self.hedgingDelayNanoseconds)
-                    return .hedgeTimer
-                } catch {
-                    if Task.isCancelled { throw CancellationError() }
-                    // 极少见：sleep 非取消失败，视为计时到期处理
-                    return .hedgeTimer
+            case let .data(data, host):
+                // 给另一路 100ms 比对完整字节。超时或另一路失败时，仍需通过外层的等价性验证。
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                    return .timer
                 }
-            }
-            var secondaryStarted = false
-            var primaryFailed = false
-            var secondaryFailed = false
-            var winnerLane: HedgeLane?
-            var winnerData: Data?
-            var winnerHost: String?
-            while let outcome = try await group.next() {
-                switch outcome {
-                case let .data(lane, data, host):
-                    if winnerData == nil {
-                        winnerLane = lane
-                        winnerData = data
-                        winnerHost = host
-                        if secondaryStarted {
-                            // 备路已启动：给落选者短宽限以完成并做字节级比较
-                            group.addTask {
-                                do {
-                                    try await Task.sleep(nanoseconds: 100_000_000)
-                                    return .compareTimer
-                                } catch {
-                                    if Task.isCancelled { throw CancellationError() }
-                                    return .compareTimer
-                                }
-                            }
-                        } else {
-                            // 备路尚未启动：先停计时器，再过等价性门控后交付
-                            group.cancelAll()
-                            try await ensureHostVerified(host, hosts: hosts)
-                            return data
-                        }
-                    } else {
-                        // 落选者在宽限内完成：必须来自另一 lane，与胜者逐字节比较
-                        if lane == winnerLane {
-                            group.cancelAll()
-                            try await ensureHostVerified(winnerHost!, hosts: hosts)
-                            return winnerData!
-                        }
-                        if data != winnerData {
-                            isolateHosts(hosts, reason: "overlap-mismatch")
-                            throw MediaRangeError.mismatch
-                        }
-                        addExtra(Int64(data.count))
-                        group.cancelAll()
-                        try await ensureHostVerified(winnerHost!, hosts: hosts)
-                        return winnerData!
+                if case let .data(other, _) = try await group.next() {
+                    guard data == other else {
+                        isolateHosts(hosts)
+                        throw MediaRangeError.mismatch
                     }
-                case let .failed(lane):
-                    if winnerData != nil {
-                        // 胜者已定，落选者失败可忽略
-                        group.cancelAll()
-                        try await ensureHostVerified(winnerHost!, hosts: hosts)
-                        return winnerData!
-                    }
-                    if lane == .primary {
-                        primaryFailed = true
-                    } else {
-                        secondaryFailed = true
-                    }
-                    if !secondaryStarted {
-                        // 主路在备路启动前即失败：重试已在 fetchSubrangeWithRetry 内耗尽，
-                        // 直接传播原始错误，不等待计时器
-                        group.cancelAll()
-                        throw errorBox.error(for: lane) ?? MediaRangeError.truncated
-                    }
-                    if primaryFailed, secondaryFailed {
-                        group.cancelAll()
-                        throw errorBox.error(for: .primary) ?? MediaRangeError.truncated
-                    }
-                // 另一路仍在跑，继续等待
-                case .hedgeTimer:
-                    if winnerData != nil {
-                        continue
-                    }
-                    if !secondaryStarted {
-                        secondaryStarted = true
-                        retryCount += 1
-                        hedgedCount += 1
-                        // 第二路：排除首选 host，优先不同 host
-                        group.addTask {
-                            do {
-                                let (data, host) = try await self.fetchSubrangeWithRetry(subrange, hosts: alternate)
-                                return .data(lane: .secondary, data: data, host: host)
-                            } catch is CancellationError {
-                                if Task.isCancelled { throw CancellationError() }
-                                errorBox.set(CancellationError(), for: .secondary)
-                                return .failed(lane: .secondary)
-                            } catch {
-                                errorBox.set(error, for: .secondary)
-                                return .failed(lane: .secondary)
-                            }
-                        }
-                    }
-                case .compareTimer:
-                    // 比较宽限到期：落选者未完成，门控胜者后交付
-                    // （落选者被 cancelAll 中止，已传输的部分字节已在其中止路径计入 extra）
-                    group.cancelAll()
-                    if let winnerData, let winnerHost {
-                        try await ensureHostVerified(winnerHost, hosts: hosts)
-                        return winnerData
-                    }
-                    continue
+                    addExtra(Int64(other.count))
                 }
+                return (data, host)
+            case .timer: throw MediaRangeError.truncated
             }
-            // 组耗尽仍无结果（理论不可达）：按失败处理；若意外持有胜者仍需过门控
-            if let winnerData, let winnerHost {
-                try await ensureHostVerified(winnerHost, hosts: hosts)
-                return winnerData
-            }
-            throw errorBox.error(for: .primary) ?? MediaRangeError.truncated
         }
     }
 
     private func fetchSubrangeWithRetry(_ subrange: MediaByteRange, hosts: [String]) async throws -> (data: Data, host: String) {
         var lastError: Error = MediaRangeError.unsatisfiable(total: knownTotalLength)
-        let attempts = min(hosts.count, maxRetriesPerSubrange + 1)
-        for attempt in 0..<attempts {
+        for host in hosts.prefix(maxRetriesPerSubrange + 1) {
             try Task.checkCancellation()
-            let host = hosts[attempt % hosts.count]
-            guard let urlString = urlString(forHost: host) else { continue }
             do {
-                let data = try await fetchAttempt(subrange: subrange, urlString: urlString, host: host)
+                let data = try await fetchAttempt(subrange: subrange, host: host)
                 return (data, host)
             } catch is CancellationError {
                 throw CancellationError()
@@ -621,9 +441,7 @@ actor MediaRangeDownloader {
         throw lastError
     }
 
-    /// 跨 CDN 等价性门控：serving host 的字节只有在其通过验证后才允许拼接。
-    /// 已验证则直接通过；否则加入（或并入）该 host 的验证任务并等待。
-    /// 验证本身见 verifyHostEquivalence。单 host/非加速模式直接通过。
+    /// 首次使用时合并同一站点的采样任务。发现冲突即拒绝，无法判定时沿用下方的回退规则。
     private func ensureHostVerified(_ host: String, hosts: [String]) async throws {
         guard mode == .accelerated, hosts.count > 1 else { return }
         if equivalenceVerifiedHosts.contains(host) { return }
@@ -638,8 +456,7 @@ actor MediaRangeDownloader {
         return try await task.value
     }
 
-    /// 小范围重叠采样：候选 host 的字节在首次参与拼接前必须先证明与同资源
-    /// 其他来源一致。验证源优先使用 SIDX 锚点（播放列表生成时已从 sidx 探测
+    /// 小范围重叠采样优先使用 SIDX 锚点（播放列表生成时已从 sidx 探测
     /// URL 取回的索引字节，无需第二次网络往返）；无锚点时退化为与参照源的
     /// 双边采样（已验证者优先，否则为第一个其他候选）。
     /// - 通过：记为已验证，采样流量计入 extra（与后续整取重叠/纯开销）。
@@ -652,15 +469,7 @@ actor MediaRangeDownloader {
     private func verifyHostEquivalence(_ host: String, hosts: [String]) async throws {
         try Task.checkCancellation()
         if let anchor = trustAnchor, !anchorDiscarded {
-            guard let hostURL = urlString(forHost: host) else { return }
-            let sample: Data
-            do {
-                sample = try await fetchAttempt(subrange: anchor.range, urlString: hostURL, host: host)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                throw error
-            }
+            let sample = try await fetchAttempt(subrange: anchor.range, host: host)
             addExtra(Int64(sample.count))
             if sample == anchor.bytes {
                 equivalenceVerifiedHosts.insert(host)
@@ -678,14 +487,13 @@ actor MediaRangeDownloader {
         // 文件更小时 416 即结论不定，直接放行不标记。
         let sampleEnd: Int64 = equivalenceSampleBytes - 1
         guard let sampleRange = try? MediaByteRange(start: 0, end: sampleEnd) else { return }
-        guard let hostURL = urlString(forHost: host) else { return }
         let reference = hosts.first(where: { $0 != host && equivalenceVerifiedHosts.contains($0) })
             ?? hosts.first(where: { $0 != host })
-        guard let refHost = reference, let refURL = urlString(forHost: refHost) else { return }
+        guard let refHost = reference else { return }
         // 先取 host 自身样本：失败说明该源不可用，直接透出走换源重试
         let hostSample: Data
         do {
-            hostSample = try await fetchAttempt(subrange: sampleRange, urlString: hostURL, host: host)
+            hostSample = try await fetchAttempt(subrange: sampleRange, host: host)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -695,7 +503,7 @@ actor MediaRangeDownloader {
         // 再取参照样本：失败则结论不定，本次放行但不标记
         let refSample: Data
         do {
-            refSample = try await fetchAttempt(subrange: sampleRange, urlString: refURL, host: refHost)
+            refSample = try await fetchAttempt(subrange: sampleRange, host: refHost)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -724,27 +532,8 @@ actor MediaRangeDownloader {
         return false
     }
 
-    private func urlString(forHost host: String) -> String? {
-        // 同一媒体流内可交换的 CDN 候选：host 匹配的第一个 URL。
-        // 字节一致性由等价性采样（verifyHostEquivalence）与重叠比较强制保证，
-        // 未验证的 host 不得参与拼接，而非默认信任。
-        for url in candidates {
-            if URLComponents(string: url)?.host == host {
-                return url
-            }
-        }
-        return candidates.first
-    }
-
     private func orderedHosts() -> [String] {
-        var seen = Set<String>()
-        var hosts = [String]()
-        for url in candidates {
-            guard let host = URLComponents(string: url)?.host else { continue }
-            if seen.insert(host).inserted {
-                hosts.append(host)
-            }
-        }
+        guard hosts.count > 1, !hostStats.isEmpty else { return hosts }
         // 隔离中的 host 沉底；其余按实测吞吐降序，TTFB 小者优先
         return hosts.sorted { a, b in
             let sa = hostStats[a]
@@ -761,22 +550,15 @@ actor MediaRangeDownloader {
         }
     }
 
-    private func alternateHosts(excludingFirstOf hosts: [String]) -> [String] {
-        guard hosts.count > 1 else { return hosts }
-        return Array(hosts.dropFirst()) + [hosts.first!]
-    }
-
-    private func isolateHosts(_ hosts: [String], reason: String) {
+    private func isolateHosts(_ hosts: [String]) {
         let until = Date().addingTimeInterval(30)
         for host in hosts {
             var stats = hostStats[host] ?? CDNHostStats()
             stats.isolatedUntil = until
             stats.consecutiveFailures += 1
-            stats.failureCount += 1
             hostStats[host] = stats
         }
         failureCount += 1
-        _ = reason
     }
 
     private func addExtra(_ bytes: Int64) {
@@ -785,7 +567,8 @@ actor MediaRangeDownloader {
 
     // MARK: 单次尝试（含严格校验）
 
-    private func fetchAttempt(subrange: MediaByteRange, urlString: String, host: String) async throws -> Data {
+    private func fetchAttempt(subrange: MediaByteRange, host: String) async throws -> Data {
+        guard let url = urlsByHost[host] else { throw URLError(.badURL) }
         try Task.checkCancellation()
         // 全局预算：许可 token 一一绑定，defer 恰好释放一次。
         // 有界等待超时直接抛 budgetExhausted，绝不无许可发送。
@@ -801,7 +584,7 @@ actor MediaRangeDownloader {
 
         try Task.checkCancellation()
         let session = ensureSession()
-        var request = URLRequest(url: URL(string: urlString)!)
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("bytes=\(subrange.start)-\(subrange.end)", forHTTPHeaderField: "Range")
         request.setValue(referer, forHTTPHeaderField: "Referer")
@@ -817,13 +600,13 @@ actor MediaRangeDownloader {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
-            recordFailure(host: host, category: classify(error: error, status: nil))
+            recordFailure(host: host)
             throw error
         }
         // TTFB：首字节（响应头）到达耗时
         let ttfb = Date().timeIntervalSince(startDate)
         guard let http = response as? HTTPURLResponse else {
-            recordFailure(host: host, category: .network(NSError(domain: "cdn", code: -1)))
+            recordFailure(host: host)
             throw MediaRangeError.upstream(status: -1)
         }
         // 取消不计入失败：调用方已取消时直接退出
@@ -831,38 +614,30 @@ actor MediaRangeDownloader {
             throw CancellationError()
         }
         guard http.statusCode == 206 else {
-            recordFailure(host: host, category: classify(error: nil, status: http.statusCode))
-            if http.statusCode == 403 || http.statusCode == 404 || http.statusCode == 416 {
-                // 403/404/416 分类，避免无限重复同一无效候选
-                isolateSingle(host: host)
-            }
+            recordFailure(host: host, isolate: [403, 404, 416].contains(http.statusCode))
             throw MediaRangeError.upstream(status: http.statusCode)
         }
-        // Content-Range 校验
-        guard let contentRangeValue = http.value(forHTTPHeaderField: "Content-Range"),
-              let parsed = MediaRangeParsing.parseContentRange(contentRangeValue)
+        // 无效或与已知文件冲突的总长不能写入缓存，否则后续正确的备用线路也会失败。
+        guard let value = http.value(forHTTPHeaderField: "Content-Range"),
+              let parsed = MediaRangeParsing.parseContentRange(value)
         else {
-            // 200 或缺失 Content-Range：拒绝不正确响应，不交付
-            recordFailure(host: host, category: .mismatch)
+            recordFailure(host: host)
             throw MediaRangeError.mismatch
         }
-        guard parsed.range == subrange else {
-            recordFailure(host: host, category: .mismatch)
-            isolateSingle(host: host)
+        guard parsed.range == subrange, subrange.matchesContentLength(http) else {
+            recordFailure(host: host, isolate: true)
             throw MediaRangeError.mismatch
         }
         if let total = parsed.total {
-            if let known = knownTotalLength, known != total {
-                recordFailure(host: host, category: .mismatch)
-                isolateSingle(host: host)
+            guard subrange.end < total else {
+                recordFailure(host: host)
+                throw MediaRangeError.unsatisfiable(total: total)
+            }
+            guard knownTotalLength == nil || knownTotalLength == total else {
+                recordFailure(host: host, isolate: true)
                 throw MediaRangeError.mismatch
             }
             knownTotalLength = total
-            // 区间不得超出总长
-            if subrange.end >= total {
-                recordFailure(host: host, category: .mismatch)
-                throw MediaRangeError.unsatisfiable(total: total)
-            }
         }
         // 读取响应体。逐字节循环放在 nonisolated 函数中执行：若在 actor 内迭代，
         // 每个字节都要切回 actor 执行器，且所有并发子请求在同一 actor 上串行，
@@ -878,16 +653,16 @@ actor MediaRangeDownloader {
             case .cancelled:
                 throw CancellationError()
             case .overflow:
-                recordFailure(host: host, category: .mismatch)
+                recordFailure(host: host)
                 throw MediaRangeError.mismatch
             case .interrupted:
-                recordFailure(host: host, category: .truncated)
+                recordFailure(host: host)
                 throw MediaRangeError.truncated
             }
         }
         // 实际数据长度校验
         guard Int64(data.count) == subrange.length else {
-            recordFailure(host: host, category: .truncated)
+            recordFailure(host: host)
             throw MediaRangeError.truncated
         }
         let transferTime = Date().timeIntervalSince(startDate)
@@ -952,7 +727,6 @@ actor MediaRangeDownloader {
 
     private func recordSuccess(host: String, bytes: Int64, ttfb: TimeInterval, transferTime: TimeInterval) {
         var stats = hostStats[host] ?? CDNHostStats()
-        stats.successCount += 1
         stats.consecutiveFailures = 0
         stats.isolatedUntil = nil
         stats.totalBytes += bytes
@@ -962,45 +736,14 @@ actor MediaRangeDownloader {
         hostStats[host] = stats
     }
 
-    private func recordFailure(host: String, category: CDNErrorCategory) {
-        if case .cancelled = category { return }
+    private func recordFailure(host: String, isolate: Bool = false) {
         var stats = hostStats[host] ?? CDNHostStats()
-        stats.failureCount += 1
         stats.consecutiveFailures += 1
         failureCount += 1
         // 连续失败 3 次则隔离 30s，避免无限重复同一无效候选
-        if stats.consecutiveFailures >= 3 {
+        if isolate || stats.consecutiveFailures >= 3 {
             stats.isolatedUntil = Date().addingTimeInterval(30)
         }
         hostStats[host] = stats
-    }
-
-    private func isolateSingle(host: String) {
-        var stats = hostStats[host] ?? CDNHostStats()
-        stats.isolatedUntil = Date().addingTimeInterval(30)
-        stats.consecutiveFailures += 1
-        hostStats[host] = stats
-    }
-
-    private func classify(error: Error?, status: Int?) -> CDNErrorCategory {
-        if let status {
-            switch status {
-            case 403: return .forbidden
-            case 404: return .notFound
-            case 416: return .rangeNotSatisfiable
-            case 429: return .tooManyRequests
-            case 500...599: return .serverError(status: status)
-            default: return .serverError(status: status)
-            }
-        }
-        if let urlError = error as? URLError {
-            switch urlError.code {
-            case .timedOut: return .timeout
-            case .cancelled: return .cancelled
-            default: return .network(urlError)
-            }
-        }
-        if error is CancellationError { return .cancelled }
-        return .network(error ?? NSError(domain: "cdn", code: -1))
     }
 }

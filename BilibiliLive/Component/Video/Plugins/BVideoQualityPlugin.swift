@@ -71,7 +71,8 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
             )
         }
 
-        availableQualities = StreamMenuFormatting.sortVODStreams(candidates, preferAvc: preferAvc).map { candidate in
+        let sorted = StreamMenuFormatting.sortVODStreams(candidates, preferAvc: preferAvc)
+        availableQualities = sorted.map { candidate in
             let groupTitle = candidate.fallbackDescription ?? "画质 \(candidate.id)"
             return QualityOption(
                 id: candidate.id,
@@ -83,9 +84,8 @@ class BVideoQualityPlugin: NSObject, CommonPlayerPlugin {
 
         // 初始选中与播放器起播规则一致的首选流
         currentStreamIndex = StreamMenuFormatting.initialVODStreamIndex(
-            streams: candidates,
-            qualityLimit: Settings.mediaQuality.qn,
-            preferAvc: preferAvc
+            sortedStreams: sorted,
+            qualityLimit: Settings.mediaQuality.qn
         )
     }
 
