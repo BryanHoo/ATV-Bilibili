@@ -9,7 +9,6 @@ final class AccountSwitcherViewController: UIViewController {
 
     private let containerView = UIVisualEffectView(effect: BLTheme.Material.makePanelBlurEffect())
     private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
     private let closeButton = BLButton()
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
@@ -71,10 +70,6 @@ final class AccountSwitcherViewController: UIViewController {
         BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: titleLabel, color: BLTheme.Color.primaryText)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.text = "快速切换登录账号或添加新的账号"
-        BLTheme.Typography.apply(BLTheme.Typography.subtitle, to: subtitleLabel, color: BLTheme.Color.secondaryText)
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-
         closeButton.title = "关闭"
         closeButton.titleFont = BLTheme.Typography.subtitle
         closeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -83,15 +78,11 @@ final class AccountSwitcherViewController: UIViewController {
         }
 
         contentView.addSubview(titleLabel)
-        contentView.addSubview(subtitleLabel)
         contentView.addSubview(closeButton)
 
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 60),
             titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 50),
-
-            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
 
             closeButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -60),
             closeButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -106,7 +97,7 @@ final class AccountSwitcherViewController: UIViewController {
             collectionView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            collectionView.topAnchor.constraint(equalTo: subtitleLabel.bottomAnchor, constant: 30),
+            collectionView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 30),
         ])
     }
 

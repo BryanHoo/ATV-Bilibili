@@ -145,7 +145,7 @@ class PersonalViewController: UIViewController, BLTabBarContentVCProtocol {
         profileButton.titleFont = BLTheme.Typography.sidebarTitleSelected
         profileButton.configuration?.titleLineBreakMode = .byTruncatingTail
         profileButton.configuration?.titleAlignment = .leading
-        profileButton.configuration?.subtitle = "切换或添加账号"
+        profileButton.accessibilityHint = "切换或添加账号"
         profileButton.configuration?.contentInsets = .init(top: 12, leading: 112, bottom: 12, trailing: 24)
         profileButton.onPrimaryAction = { [weak self] _ in
             let controller = AccountSwitcherViewController()

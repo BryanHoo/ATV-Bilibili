@@ -38,33 +38,12 @@ class LoginViewController: UIViewController {
         return button
     }()
 
-    private let leftContainerView: UIView = {
-        let view = UIView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
-
-    private let dividerView: UIView = {
-        let view = UIView()
-        view.backgroundColor = BLTheme.Color.divider
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
-
     private let titleLabel: UILabel = {
         let label = UILabel()
-        label.text = "账号登录"
-        BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: label, color: BLTheme.Color.primaryText)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        return label
-    }()
-
-    private let guideLabel: UILabel = {
-        let label = UILabel()
-        label.text = "1. 请打开 BiliBili 官方手机客户端扫码登录\n\n2. 如果登录失败，请点击重新生成二维码"
-        BLTheme.Typography.apply(BLTheme.Typography.body, to: label, color: BLTheme.Color.secondaryText)
+        label.text = "使用哔哩哔哩 App 扫码登录"
         label.numberOfLines = 0
-        label.lineBreakMode = .byTruncatingTail
+        label.textAlignment = .center
+        BLTheme.Typography.apply(BLTheme.Typography.pageTitle, to: label, color: BLTheme.Color.primaryText)
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }()
@@ -190,54 +169,26 @@ class LoginViewController: UIViewController {
     }
 
     private func setupUI() {
-        view.addSubview(leftContainerView)
-        view.addSubview(dividerView)
-        view.addSubview(titleLabel)
-        view.addSubview(guideLabel)
-
         qrCardView.addSubview(qrcodeImageView)
-        let qrStackView = UIStackView(arrangedSubviews: [qrCardView, regenerateButton])
+        let qrStackView = UIStackView(arrangedSubviews: [titleLabel, qrCardView, regenerateButton])
         qrStackView.axis = .vertical
         qrStackView.alignment = .center
         qrStackView.spacing = 44
         qrStackView.translatesAutoresizingMaskIntoConstraints = false
-        leftContainerView.addSubview(qrStackView)
+        view.addSubview(qrStackView)
 
         regenerateButton.onPrimaryAction = { [weak self] _ in
             self?.initValidation()
         }
 
-        leftContainerView.snp.makeConstraints { make in
-            make.leading.equalToSuperview()
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
-            make.bottom.equalToSuperview()
-            make.width.equalToSuperview().multipliedBy(0.5)
-        }
-
         qrStackView.snp.makeConstraints { make in
-            make.center.equalToSuperview()
+            make.center.equalTo(view.safeAreaLayoutGuide)
+            make.width.lessThanOrEqualTo(view.safeAreaLayoutGuide)
         }
 
         qrcodeImageView.snp.makeConstraints { make in
             make.edges.equalToSuperview().inset(24)
             make.width.height.equalTo(480)
-        }
-
-        dividerView.snp.makeConstraints { make in
-            make.centerX.equalToSuperview()
-            make.top.bottom.equalTo(view.safeAreaLayoutGuide)
-            make.width.equalTo(2)
-        }
-
-        titleLabel.snp.makeConstraints { make in
-            make.leading.equalTo(dividerView.snp.trailing).offset(BLTheme.Spacing.screenHorizontal)
-            make.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(120)
-        }
-
-        guideLabel.snp.makeConstraints { make in
-            make.leading.equalTo(dividerView.snp.trailing).offset(BLTheme.Spacing.screenHorizontal)
-            make.top.equalTo(titleLabel.snp.bottom).offset(BLTheme.Spacing.sectionGap)
-            make.trailing.lessThanOrEqualTo(view.safeAreaLayoutGuide.snp.trailing).offset(-BLTheme.Spacing.screenHorizontal)
         }
     }
 }
