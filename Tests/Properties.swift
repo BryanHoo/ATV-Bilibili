@@ -404,6 +404,32 @@ extension CoreTests {
             }
         }
 
+        // 故障时播放器可能已归零，重试仍应沿用本次播放位置，用户向后拖动也要生效。
+        let recovery = PlaybackRecovery()
+        recovery.record(37.8)
+        for invalid in [0, -1, Double.nan, .infinity] {
+            recovery.record(invalid)
+        }
+        let video = PlayInfo(aid: 1, cid: 2)
+        func restart() -> Int? {
+            video.startPosition(cid: 2, duration: 60, preview: 4, continuePlay: false,
+                                historyCid: 2, historyTime: 10, recovery: recovery.seconds)
+        }
+        precondition(restart() == 37)
+        recovery.record(12.5)
+        precondition(restart() == 12)
+        recovery.record(58)
+        precondition(restart() == 58)
+        precondition(PlaybackRecovery().seconds == nil)
+        for playing in [false, true] {
+            for background in [false, true] {
+                recovery.resignActive(playing: playing, time: 23)
+                if background { recovery.enterBackground() }
+                precondition(recovery.becomeActive() == (playing && background))
+                precondition(!recovery.becomeActive() && recovery.seconds == 23)
+            }
+        }
+
         // ef92fa0、aa36629、401fd3c。分集不匹配或关闭续播时，历史位置不能跨集生效。
         for time in [Int.min, -1, 0, 1, 54, 55, 60, Int.max] {
             for cid in [1, 2] {

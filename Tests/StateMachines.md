@@ -34,10 +34,10 @@
 | 源码入口 | 状态和触发条件 | 回归检查 |
 | --- | --- | --- |
 | CommonPlayerViewController、CommonPlayerPlugin | 挂载 → 换播放器或条目 → 就绪、播放、暂停、停滞、结束或失败 → 清理 | 画中画恢复、控制条显隐和真正退出分开检查，旧观察者应移除 |
-| VideoPlayerViewController、VideoPlayerViewModel | 加载代次 → 安装插件 → 起播、当前项重试或停止 | 切片和退出后旧加载失效，重试额度按条目计算 |
+| VideoPlayerViewController、VideoPlayerViewModel | 加载代次 → 安装插件 → 起播、当前项重试或停止 | 切片和退出后旧加载失效，重试额度按条目计算。播放中回桌面再返回能从原位置续播，手动暂停、画中画和短暂失焦不触发重载 |
 | VideoSequenceProvider、VideoPlayListPlugin | 当前项 ↔ 临时选集，前后移动、末尾补页、重播 | 补页期间手选优先，去重后当前位置正确 |
 | PlayContextCache、PlayerMediaWarmup | 缺失 → 共享在途任务 → 可用 → 取用或淘汰 | 预览和正片、并发预热、取消后重新请求 |
-| BVideoPlayPlugin | 加载 → 播放或等待 → 探测、换源、恢复或失败 → 清理 | 区分主动暂停和卡顿，结束后不能自动恢复播放 |
+| BVideoPlayPlugin | 加载 → 播放或等待 → 探测、换源、恢复或失败 → 清理 | 换源、切画质和故障重试保留本次进度，区分主动暂停和卡顿，结束后不能自动恢复播放 |
 | BVideoQualityPlugin、SpeedChangerPlugin | 自动跟随 ↔ 手选锁定，播放器变化后重新应用速率 | 访问日志晚到、切清晰度后速率和位置 |
 | SponsorSkipPlugin、BVideoClipsPlugin、VideoPlayerInfoTabsPlugin、BVideoInfoPlugin、DebugPlugin | 等待元数据或播放器 → 安装观察、菜单和定时器 → 切片清理 | 跳过提示、章节、作者列表和调试刷新不跨片残留 |
 | BilibiliVideoResourceLoaderDelegate | 构造主列表 → 资源请求登记 → 代理或直接交付 → 完成或取消 | 默认音轨和字幕、重复请求、撤销时避免二次完成 |

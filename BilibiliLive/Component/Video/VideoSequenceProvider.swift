@@ -7,6 +7,38 @@ struct PlayContextKey: Hashable {
     let seasonId: Int
 }
 
+// 每次选片创建独立快照。同一分集重试时保留，旧播放器的迟到回调不能污染下一集。
+final class PlaybackRecovery {
+    private(set) var seconds: Int?
+
+    private var wasPlaying = false
+    private var enteredBackground = false
+
+    // tvOS 进入后台时可能已自动暂停，必须在失去活跃状态时保存播放意图。
+    func resignActive(playing: Bool, time: Double) {
+        wasPlaying = playing
+        record(time)
+    }
+
+    func enterBackground() {
+        enteredBackground = true
+    }
+
+    func becomeActive() -> Bool {
+        defer {
+            wasPlaying = false
+            enteredBackground = false
+        }
+        return wasPlaying && enteredBackground
+    }
+
+    func record(_ time: Double) {
+        // 失败或解绑时 AVPlayer 可能返回零或无效时间，不能覆盖上次有效采样。
+        guard time > 0, let value = Int(exactly: time.rounded(.down)) else { return }
+        seconds = value
+    }
+}
+
 struct PlayInfo: Hashable {
     var aid: Int
     var cid: Int? = 0
@@ -40,8 +72,10 @@ struct PlayInfo: Hashable {
 
     // 预览进度优先，历史进度仅属于同一分集。先检查时长再做减法，拒绝负位置和片尾最后五秒。
     func startPosition(cid: Int, duration: Int, preview: Int?, continuePlay: Bool,
-                       historyCid: Int?, historyTime: Int?) -> Int?
+                       historyCid: Int?, historyTime: Int?, recovery: Int? = nil) -> Int?
     {
+        // 当前会话的故障恢复不受历史续播开关和片尾五秒规则限制。
+        if let recovery, recovery >= 0, recovery < duration { return recovery }
         guard duration > 5 else { return nil }
         let valid = 0..<(duration - 5)
         if let preview, valid.contains(preview) { return preview }

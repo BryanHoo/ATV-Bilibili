@@ -109,7 +109,42 @@ class VideoPlayerViewController: CommonPlayerViewController {
             view.addGestureRecognizer(press)
         }
 
+        if playMode != .preview {
+            let center = NotificationCenter.default
+            center.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] notification in
+                    guard let item = notification.object as? AVPlayerItem else { return }
+                    self?.handlePlaybackFailure(item)
+                }.store(in: &cancelable)
+            // tvOS 在场景失活后、应用失活前就会暂停 AVPlayer，必须在场景通知中读取播放意图。
+            center.addObserver(self, selector: #selector(willDeactivate(_:)), name: UIScene.willDeactivateNotification, object: nil)
+            center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+            center.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        }
         viewModel.load()
+    }
+
+    private var canRestorePlayback: Bool {
+        !isStopping && !isBeingDismissed && view.window != nil && presentedViewController == nil &&
+            !PipRecorder.shared.playingPipViewController.contains { $0 === self }
+    }
+
+    @objc private func willDeactivate(_ notification: Notification) {
+        guard let scene = notification.object as? UIScene, scene === view.window?.windowScene,
+              canRestorePlayback, !viewModel.isLoading, let player = playerVC.player else { return }
+        viewModel.recovery.resignActive(playing: player.timeControlStatus != .paused, time: player.currentTime().seconds)
+    }
+
+    @objc private func didEnterBackground() {
+        viewModel.recovery.enterBackground()
+    }
+
+    @objc private func didBecomeActive() {
+        guard viewModel.recovery.becomeActive(), canRestorePlayback else { return }
+        // 系统已恢复画面和播放时保留现有缓冲，否则重新取流并从退到桌面前的位置起播。
+        if playerVC.player?.timeControlStatus == .playing && playerVC.isReadyForDisplay { return }
+        viewModel.retryCurrent()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -131,7 +166,7 @@ class VideoPlayerViewController: CommonPlayerViewController {
     }
 
     override func playerDidStall(player: AVPlayer) {
-        guard playMode == .feedFlow else { return }
+        guard playMode == .feedFlow, UIApplication.shared.applicationState == .active else { return }
         attemptRetryOrShowRecovery(message: "播放卡住了，请选择重试或切换下一条。")
     }
 
@@ -140,10 +175,7 @@ class VideoPlayerViewController: CommonPlayerViewController {
             onLoadFailure?("预览加载失败")
             return
         }
-        guard playMode == .feedFlow else {
-            super.playerDidFail(player: player)
-            return
-        }
+        guard playMode == .feedFlow, UIApplication.shared.applicationState == .active else { return }
         attemptRetryOrShowRecovery(message: "当前视频加载失败，请选择重试或切换下一条。")
     }
 
@@ -177,33 +209,45 @@ class VideoPlayerViewController: CommonPlayerViewController {
         case .feedFlow:
             attemptRetryOrShowRecovery(message: message)
         case .regular:
-            showErrorAlertAndExit(message: message)
+            guard viewModel.recovery.seconds != nil else {
+                showErrorAlertAndExit(message: message)
+                return
+            }
+            showRecoveryAlert(message: message)
         }
     }
 
     private func attemptRetryOrShowRecovery(message: String) {
+        guard !viewModel.isLoading else { return }
         guard !hasRetriedCurrentItem else {
-            showFeedFlowRecoveryAlert(message: message)
+            showRecoveryAlert(message: message)
             return
         }
         hasRetriedCurrentItem = true
         viewModel.retryCurrent()
     }
 
-    private func showFeedFlowRecoveryAlert(message: String) {
+    private func showRecoveryAlert(message: String) {
+        guard !isStopping, presentedViewController == nil else { return }
         let alert = UIAlertController(title: "播放异常", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "重试", style: .default) { [weak self] _ in
             self?.hasRetriedCurrentItem = true
             self?.viewModel.retryCurrent()
         })
-        alert.addAction(UIAlertAction(title: "下一条", style: .default) { [weak self] _ in
-            Task { [weak self] in
-                if await self?.viewModel.playNextFromSequence() == false {
-                    self?.dismiss(animated: true)
+        if playMode == .feedFlow {
+            alert.addAction(UIAlertAction(title: "下一条", style: .default) { [weak self] _ in
+                Task { [weak self] in
+                    if await self?.viewModel.playNextFromSequence() == false {
+                        self?.dismiss(animated: true)
+                    }
                 }
-            }
-        })
-        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+            })
+            alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+        } else {
+            alert.addAction(UIAlertAction(title: "退出播放", style: .cancel) { [weak self] _ in
+                self?.dismiss(animated: true)
+            })
+        }
         present(alert, animated: true)
     }
 

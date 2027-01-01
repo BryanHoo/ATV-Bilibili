@@ -53,6 +53,8 @@ class VideoPlayerViewModel {
     private var loadTask: Task<Void, Never>?
     private weak var danmuProvider: VideoDanmuProvider?
     private var loadGeneration = 0
+    private(set) var recovery = PlaybackRecovery()
+    private var isRetry = false
 
     init(playInfo: PlayInfo,
          initialPlayerInfo: InitialPlayerInfo? = nil,
@@ -157,7 +159,8 @@ class VideoPlayerViewModel {
             throw ValidationError.argumentInvalid(message: "缺少可播放的分集")
         }
         let existingVideoDetail = videoDetail?.View.aid == playInfo.aid ? videoDetail : nil
-        if !playInfo.isBangumi, let playContextCache {
+        // 重试时重新取流，避免再次使用过期的播放地址和预热资源。
+        if !isRetry, !playInfo.isBangumi, let playContextCache {
             let cached = try await playContextCache.context(forResolved: playInfo, mode: playContextMode)
             let resolvedDetail = cached.detail ?? existingVideoDetail
 
@@ -215,6 +218,8 @@ class VideoPlayerViewModel {
     }
 
     private func updatePlayInfo(_ newPlayInfo: PlayInfo) {
+        recovery = PlaybackRecovery()
+        isRetry = false
         playInfo = newPlayInfo
         onPlayInfoChanged?(newPlayInfo)
         startLoad(for: newPlayInfo)
@@ -224,10 +229,15 @@ class VideoPlayerViewModel {
         let preview = startTimeOverrideContentIdentity == item.contentIdentity ? startTimeOverride : nil
         return item.startPosition(cid: detail.cid, duration: detail.videoPlayURLInfo.dash.duration,
                                   preview: preview, continuePlay: Settings.continuePlay,
-                                  historyCid: detail.playerInfo?.last_play_cid, historyTime: detail.playerInfo?.playTimeInSecond)
+                                  historyCid: detail.playerInfo?.last_play_cid, historyTime: detail.playerInfo?.playTimeInSecond,
+                                  recovery: recovery.seconds)
     }
 
+    var isLoading: Bool { loadTask != nil }
+
     func retryCurrent() {
+        guard loadTask == nil else { return }
+        isRetry = true
         load()
     }
 
@@ -278,10 +288,11 @@ class VideoPlayerViewModel {
     private func generatePlayerPlugin(_ data: PlayerDetailData, playInfo: PlayInfo) -> [CommonPlayerPlugin] {
         let playplugin = BVideoPlayPlugin(playInfo: playInfo,
                                           detailData: data,
+                                          recovery: recovery,
                                           playMode: playMode,
                                           minimizeStalling: true,
                                           isMuted: playMode == .preview && previewMuted,
-                                          mediaWarmupManager: playMode == .feedFlow ? mediaWarmupManager : nil)
+                                          mediaWarmupManager: playMode == .feedFlow && !isRetry ? mediaWarmupManager : nil)
         playplugin.onLoadFailure = { [weak self] message in
             self?.loadResult.send(.failure(message))
         }

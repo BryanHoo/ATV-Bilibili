@@ -23,7 +23,8 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     private let isMuted: Bool
     private let mediaWarmupManager: PlayerMediaWarmupManager?
     private var currentQualityId: Int?
-    private var currentPlaybackTime: Double = 0
+    private let recovery: PlaybackRecovery
+    private var pendingStart: Double?
     // 记录最近一次实际用于加载的 maxQuality/streamIndex，host 切换时原样复用，
     // 不去动用户当前的画质模式（自动多档 fallback 还是手动锁定某一档）
     private var lastMaxQuality: Int?
@@ -86,6 +87,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     @MainActor
     init(playInfo: PlayInfo,
          detailData: PlayerDetailData,
+         recovery: PlaybackRecovery,
          playMode: VideoPlayerMode,
          minimizeStalling: Bool = true,
          isMuted: Bool = false,
@@ -93,6 +95,8 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     {
         self.playInfo = playInfo
         playData = detailData
+        self.recovery = recovery
+        pendingStart = detailData.playerStartPos.map { Double($0) }
         self.playMode = playMode
         progressStore = AccountManager.shared.watchProgress
         watchID = WatchID(aid: detailData.aid, epid: detailData.epid)
@@ -131,9 +135,18 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         return lines.joined(separator: "\n")
     }
 
-    func playerDidFail(player _: AVPlayer) {
+    func playerDidStall(player: AVPlayer) {
+        recovery.record(player.currentTime().seconds)
+    }
+
+    func playerDidFail(player: AVPlayer) {
+        recovery.record(player.currentTime().seconds)
+        guard playMode == .regular, UIApplication.shared.applicationState == .active else { return }
         // 加速传输整体失败时有限恢复为直连；用户暂停时不擅自续播（由恢复路径保护）。
-        guard transportMode == .accelerated else { return }
+        guard transportMode == .accelerated, !isUserPaused else {
+            onLoadFailure?("播放中断，请重试。")
+            return
+        }
         Task { @MainActor [weak self] in
             await self?.recoverAcceleratedToDirect()
         }
@@ -146,9 +159,10 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     }
 
     func playerWillStart(player: AVPlayer) {
-        if let playerStartPos = playData.playerStartPos {
-            player.seek(to: CMTime(seconds: Double(playerStartPos), preferredTimescale: 1), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
+        // 每个新播放器只在 ready 时定位一次，避免初始历史位置覆盖换源后的进度。
+        guard let pendingStart else { return }
+        self.pendingStart = nil
+        player.seek(to: CMTime(seconds: pendingStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func playerDidStart(player _: AVPlayer) {
@@ -213,6 +227,7 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
     }
 
     private func logNetworkStatus() {
+        if let player = playerVC?.player { recovery.record(player.currentTime().seconds) }
         guard let player = playerVC?.player,
               let item = player.currentItem,
               let event = item.accessLog()?.events.last
@@ -358,26 +373,11 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
 
     @MainActor
     private func switchHost(to host: String) async {
-        guard let player = playerVC?.player else { return }
-        // 必须在换源前记下播放意图：新 AVPlayer 默认就是 .paused，换源后再读 isUserPaused 会误判成用户暂停
-        let shouldResume = !isUserPaused
-        guard shouldResume else {
+        guard playerVC?.player != nil else { return }
+        guard !isUserPaused else {
             Logger.info("[cdn] 用户已暂停，取消 host 切换")
             return
         }
-        let currentTime = player.currentTime().seconds
-        guard currentTime > 0 else { return }
-        currentPlaybackTime = currentTime
-
-        // 关掉 readyToPlay 自动 play，改由下面按 shouldResume 显式 play；异步恢复默认，避开尚未送达的 status KVO
-        let commonVC = playerVC?.parent as? CommonPlayerViewController
-        commonVC?.autoPlayWhenReady = false
-        defer {
-            DispatchQueue.main.async {
-                commonVC?.autoPlayWhenReady = true
-            }
-        }
-
         do {
             let generation = beginLoadGeneration()
             try await playmedia(urlInfo: playData.videoPlayURLInfo,
@@ -387,14 +387,6 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
                                 streamIndex: lastStreamIndex,
                                 preferredHost: host,
                                 isQualitySwitch: true)
-            if let newPlayer = playerVC?.player {
-                await newPlayer.seek(to: CMTime(seconds: currentPlaybackTime, preferredTimescale: 1), toleranceBefore: .zero, toleranceAfter: .zero)
-                if shouldResume {
-                    newPlayer.play()
-                } else {
-                    newPlayer.pause()
-                }
-            }
         } catch {
             Logger.warn("[cdn] 切换 host 失败: \(error)")
         }
@@ -498,6 +490,8 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
         // The await above may finish after a newer load generation. Validate
         // before retaining its resource-loader delegate or touching the player.
         let playerVC = try ensureActiveLoad(generation)
+        // 自动换源期间若用户已经暂停，保留旧播放器，不让新播放器自动起播。
+        if preferredHost != nil || forceTransport != nil, isUserPaused { throw CancellationError() }
         let delegate = prepared.delegate
         let asset = prepared.asset
         playerDelegate = delegate
@@ -557,32 +551,14 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
             Logger.info("[cdn] 加速恢复次数已达上限，不再自动恢复")
             return
         }
-        guard let player = playerVC?.player else { return }
-        // 必须在重建前记下播放意图：新 AVPlayer 默认 .paused，之后再读会误判
-        let shouldResume = !isUserPaused
-        guard shouldResume else {
+        guard playerVC?.player != nil else { return }
+        guard !isUserPaused else {
             Logger.info("[cdn] 用户已暂停，取消加速直连恢复")
             return
-        }
-        // 起播失败时 currentTime 为 0：用已知的起始位置恢复，不直接放弃回退
-        let currentTime = player.currentTime().seconds
-        if currentTime > 0 {
-            currentPlaybackTime = currentTime
-        } else if let startPos = playData.playerStartPos, startPos > 0 {
-            currentPlaybackTime = Double(startPos)
-        } else {
-            currentPlaybackTime = 0
         }
         acceleratedRecoveryAttempts += 1
         Logger.info("[cdn] 加速传输不可恢复，第 \(acceleratedRecoveryAttempts) 次回退直连")
 
-        let commonVC = playerVC?.parent as? CommonPlayerViewController
-        commonVC?.autoPlayWhenReady = false
-        defer {
-            DispatchQueue.main.async {
-                commonVC?.autoPlayWhenReady = true
-            }
-        }
         do {
             let generation = beginLoadGeneration()
             try await playmedia(urlInfo: playData.videoPlayURLInfo,
@@ -592,17 +568,6 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
                                 streamIndex: lastStreamIndex,
                                 isQualitySwitch: true,
                                 forceTransport: .direct)
-            if let newPlayer = playerVC?.player {
-                // 起播失败恢复时位置为 0，无需 seek，直接按原意图播放
-                if currentPlaybackTime > 0 {
-                    await newPlayer.seek(to: CMTime(seconds: currentPlaybackTime, preferredTimescale: 1), toleranceBefore: .zero, toleranceAfter: .zero)
-                }
-                if shouldResume {
-                    newPlayer.play()
-                } else {
-                    newPlayer.pause()
-                }
-            }
         } catch {
             Logger.warn("[cdn] 加速回退直连失败: \(error)")
         }
@@ -610,13 +575,8 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
 
     @MainActor
     func switchQuality(to qualityId: Int, streamIndex: Int?) async {
-        guard let player = playerVC?.player else { return }
+        guard playerVC?.player != nil else { return }
 
-        let rawTime = player.currentTime().seconds
-        let safeTime = (rawTime.isFinite && rawTime > 0) ? rawTime : 0
-
-        // 保存当前播放位置
-        currentPlaybackTime = safeTime
         currentQualityId = qualityId
 
         // 重新加载视频，使用新的画质
@@ -628,18 +588,6 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
                                 maxQuality: qualityId,
                                 streamIndex: streamIndex,
                                 isQualitySwitch: true)
-
-            // 恢复播放位置并继续播放
-            guard loadGeneration == generation,
-                  !Task.isCancelled,
-                  playerVC != nil,
-                  let newPlayer = playerVC?.player
-            else { return }
-            if currentPlaybackTime > 0 {
-                await newPlayer.seek(to: CMTime(seconds: currentPlaybackTime, preferredTimescale: 1), toleranceBefore: .zero, toleranceAfter: .zero)
-                guard loadGeneration == generation, !Task.isCancelled else { return }
-            }
-            newPlayer.play()
         } catch is CancellationError {
             return
         } catch {
@@ -675,6 +623,12 @@ class BVideoPlayPlugin: NSObject, CommonPlayerPlugin {
             player.pause()
             player.replaceCurrentItem(with: nil)
             return
+        }
+        // 取流过程中旧播放器可能仍在前进。临近替换再采样，失败归零时用最近的有效进度。
+        if let previous = playerVC.player {
+            let time = previous.currentTime().seconds
+            recovery.record(time)
+            pendingStart = time.isFinite && time > 0 ? time : (recovery.seconds ?? playData.playerStartPos).map { Double($0) }
         }
         playerVC.player = nil
         guard loadGeneration == generation, !Task.isCancelled else {

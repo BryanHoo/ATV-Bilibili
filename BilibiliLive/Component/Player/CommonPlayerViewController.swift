@@ -9,13 +9,14 @@ import AVKit
 import UIKit
 
 class CommonPlayerViewController: UIViewController {
-    private let playerVC = AVPlayerViewController()
+    let playerVC = AVPlayerViewController()
     private var activePlugins = [CommonPlayerPlugin]()
     private var observations = Set<NSKeyValueObservation>()
     private var rateObserver: NSKeyValueObservation?
     private var statusObserver: NSKeyValueObservation?
     private var playToEndObserver: Any?
     private var playbackStalledObserver: Any?
+    private weak var failedItem: AVPlayerItem?
     private var isEnd = false
     private var isRestoringFromPip = false
     private var isTransportBarVisible = false
@@ -28,8 +29,6 @@ class CommonPlayerViewController: UIViewController {
 
     var onFirstFrameReady: (() -> Void)?
 
-    /// 新 AVPlayerItem ready 后是否自动 play。换 CDN host 等场景可临时关掉，由调用方按用户暂停状态决定是否续播。
-    var autoPlayWhenReady = true
     var showsPlaybackControls = true
     var allowsPictureInPicturePlayback = true
 
@@ -215,6 +214,14 @@ extension CommonPlayerViewController {
         }
     }
 
+    func handlePlaybackFailure(_ item: AVPlayerItem) {
+        // 同一次中断可能既有失败通知又有状态变化，旧分集的迟到通知也不能触发重试。
+        guard let player = playerVC.player, player.currentItem === item, failedItem !== item else { return }
+        failedItem = item
+        activePlugins.forEach { $0.playerDidFail(player: player) }
+        playerDidFail(player: player)
+    }
+
     private func observePlayerItem(_ playerItem: AVPlayerItem) {
         // An item can already be ready when its player is installed (for example,
         // after preroll). Observe its current state as well as later changes.
@@ -226,12 +233,9 @@ extension CommonPlayerViewController {
                 isEnd = false
                 activePlugins.forEach { $0.playerWillStart(player: player) }
                 playerWillStart(player: player)
-                if autoPlayWhenReady {
-                    player.play()
-                }
+                player.play()
             case .failed:
-                activePlugins.forEach { $0.playerDidFail(player: player) }
-                playerDidFail(player: player)
+                handlePlaybackFailure(item)
             default:
                 break
             }
@@ -249,7 +253,7 @@ extension CommonPlayerViewController {
             NotificationCenter.default.removeObserver(playbackStalledObserver)
         }
         playbackStalledObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemPlaybackStalled, object: playerItem, queue: .main) { [weak self] _ in
-            guard let self, let player = playerVC.player else { return }
+            guard let self, let player = playerVC.player, player.currentItem === playerItem else { return }
             activePlugins.forEach { $0.playerDidStall(player: player) }
             playerDidStall(player: player)
         }
